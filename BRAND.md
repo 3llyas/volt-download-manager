@@ -1,0 +1,100 @@
+# Strata — brand draft
+
+## Name and idea
+
+**Strata** means layers. A Strata download is cut into segments that are fetched side by side, like
+layers of rock. Each connection fills its own band of the file until the bands meet. The whole
+identity comes from that picture. The progress window draws it literally: every segment sits where
+it lives in the file, filled in its connection's colour.
+
+- **Name:** Strata (always capitalised, never "STRATA" or "strata DM")
+- **Descriptor:** Strata Download Manager
+- **Line:** *Every connection, its own layer.*
+- **Voice:** plain, practical and short. Say what happened and what to do next ("Access denied
+  (403) — the link may have expired"). No exclamation marks and no marketing words in the UI.
+
+## Logo
+
+`assets/logo-mark.svg` is a cobalt tile with three white bars that narrow downward into a
+down-arrow, finished by a green arrowhead. Read top to bottom, it shows segments narrowing into a
+single file.
+
+| Asset | Use |
+|---|---|
+| `assets/logo-mark.svg` / `icon.png` | App icon, title bar, About dialog |
+| `assets/logo-wordmark.svg` | Mark + "Strata" wordmark (inherits text colour) |
+| `assets/tray.png` | Windows/Linux tray (32 px) |
+| `assets/trayTemplate*.png` | macOS menu-bar template (black, OS tints it) |
+| `extension/icons/*` | Browser extension 16/48/128 |
+
+Rules: keep at least ¼ of the tile's width as clear space around it. Don't add gradients,
+shadows or outlines, don't recolour the bars, and use nothing smaller than 16 px.
+
+## Colour
+
+Colour carries meaning; the surfaces stay neutral, as in a classic Windows tool.
+
+| Token | Light | Dark | Meaning |
+|---|---|---|---|
+| Strata Cobalt `--accent` | `#1F6FEB` | `#4C8DFF` | Brand, selection, active progress |
+| Flow Green `--ok` | `#138A4C` | `#3CCB7F` | Complete, resume supported, arrowhead |
+| Amber `--warn` | `#C27400` | `#F0A030` | Stopped / paused / queued |
+| Signal Red `--danger` | `#D1242F` | `#FF6B6B` | Errors, delete |
+| Chrome `--chrome` | `#F0F0F0` | `#202020` | Title, menu, toolbar, status bar |
+| Panel `--panel` | `#FFFFFF` | `#191919` | Tree and list |
+| Line `--line` | `#D6D6D6` | `#3A3A3A` | Hard 1 px edges |
+
+**Toolbar action hues.** Each big toolbar button keeps one colour, so muscle memory works by
+colour as well as position: Add (green), Resume (blue), Stop (amber), Stop All and Delete
+(red-orange), Delete Completed (grey), Options (violet), Scheduler (rose), Queue (cyan) and Speed
+Limiter (teal).
+
+**File types:** General grey · Compressed gold · Documents blue · Music pink · Programs violet ·
+Video red · Images green.
+
+**Connection ramp** (segments in the progress window): eight cobalt, cyan, green and violet steps
+that are easy to tell apart side by side.
+
+## Type
+
+- UI: **Segoe UI** at 12 px (Windows' own 9 pt), falling back to the system font on macOS and Linux.
+- Paths and URLs in inputs: **Cascadia Mono** / Consolas.
+- Numbers are always tabular, so sizes and speeds don't jitter while they update.
+
+## Shape and density
+
+- 1 px hard borders, 0–3 px radii. No cards, no soft drop shadows; only menus and dialogs float.
+- Default row height is 24 px (Compact). *Comfortable* (30 px) is in View › Row density.
+- Icons are 1.5 px line glyphs: 30 px in the toolbar, 16 px in lists and menus.
+
+## Layout (kept from IDM / MDM on purpose)
+
+```
+┌ Title row ─────────────────────────────────────────── [search] ─ □ ✕ ┐
+│ Tasks  File  Downloads  View  Help                                  │
+│ [Add URL][Resume][Stop][Stop All]│[Delete][Delete Completed]│[Options]│
+│ [Scheduler][Start Queue][Stop Queue]                [Speed Limiter] │
+├ Categories ✕ ┬─ File Name ▽ │ Q │ Size ▽ │ Status ▽ │ Time left ▽ … ┤
+│ ▾ All Downl… │                                                      │
+│   ├ Compre…  │                                                      │
+│ ▸ Unfinished │                                                      │
+│ ▸ Finished   │                                                      │
+│ ▾ Queues     │                                                      │
+├──────────────┴──────────────────────────────────────────────────────┤
+│ 10 downloads │ ↓ 20.9 MB/s · 2 active      Queue │ Scheduler │ Limit│
+└─────────────────────────────────────────────────────────────────────┘
+```
+
+What Strata adds without moving anything:
+
+- A progress bar inside the Status cell, so you don't need to open a window to see progress.
+- Hover actions on each row (resume/stop, show in folder).
+- Funnel filters on the Status and File Name columns. Click a column title to sort; a third
+  click returns to newest-first.
+- A search box in the title row (Ctrl+F).
+- Paste a link anywhere (Ctrl+V) or drop links on the list. Several links open the batch dialog.
+- Speed Limiter on the toolbar: click to toggle, right-click for presets.
+- A status bar that shows total speed, queue state and the scheduler time, and toggles them.
+- A real dark theme, and both row densities.
+- A progress window in IDM's layout (Download status / Speed Limiter / Options on completion)
+  that shrinks to a compact completion window with Open / Open folder / Close.

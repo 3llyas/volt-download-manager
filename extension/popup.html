@@ -1,0 +1,37 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  :root { color-scheme: light dark; --line: #d6d6d6; --muted: #666; --ok: #138a4c; --bad: #d1242f; --accent: #1f6feb; }
+  @media (prefers-color-scheme: dark) { :root { --line: #3a3a3a; --muted: #9a9a9a; --ok: #3ccb7f; --bad: #ff6b6b; --accent: #4c8dff; } body { background: #202020; color: #ececec; } }
+  body { margin: 0; width: 260px; font: 12px "Segoe UI", system-ui, sans-serif; }
+  header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  header img { width: 18px; height: 18px; }
+  header b { flex: 1; font-size: 13px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bad); }
+  .dot.ok { background: var(--ok); }
+  main { padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+  label { display: flex; align-items: center; gap: 8px; }
+  input[type=number] { width: 80px; font: inherit; padding: 2px 4px; }
+  .muted { color: var(--muted); }
+  .row { display: flex; align-items: center; justify-content: space-between; }
+  button { font: inherit; padding: 5px 10px; border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: 2px; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  #videoNote:empty { display: none; }
+</style>
+</head>
+<body>
+  <header><img src="icons/48.png" alt="" /><b>Strata</b><span id="dot" class="dot" title="Not connected"></span></header>
+  <main>
+    <div id="status" class="muted">Checking…</div>
+    <button id="video" disabled>Download video from this page</button>
+    <div id="videoNote" class="muted"></div>
+    <label><input id="enabled" type="checkbox" /> Hand matching downloads to Strata</label>
+    <label><input id="videoButton" type="checkbox" /> Show a Download button on videos</label>
+    <div class="row"><span>App port</span><input id="port" type="number" min="1024" max="65535" /></div>
+    <div class="muted">Right-click any link › <b>Download with Strata</b> to send files that aren't caught automatically. For videos, use the button on the video or right-click › <b>Download video with Strata</b>; videos that need your sign-in work too.</div>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

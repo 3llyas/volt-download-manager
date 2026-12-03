@@ -1,0 +1,77 @@
+{
+  "name": "strata-download-manager",
+  "productName": "Strata",
+  "version": "0.2.0",
+  "description": "Strata — a fast, segmented download manager with a familiar layout.",
+  "main": "src/main/main.js",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "dist": "electron-builder --win",
+    "dist:linux": "electron-builder --linux",
+    "dist:msi": "bash build/msi/build.sh",
+    "release": "electron-builder --win --publish always"
+  },
+  "devDependencies": {
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "app.strata.downloadmanager",
+    "productName": "Strata",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "3llyas",
+        "repo": "strata",
+        "releaseType": "release"
+      }
+    ],
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "extension/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.png",
+      "artifactName": "Strata-Setup-${version}.${ext}"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "icon": "assets/icon.png",
+      "category": "Network"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Strata",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    },
+    "asarUnpack": [
+      "extension/**"
+    ]
+  },
+  "author": "Strata",
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  }
+}
