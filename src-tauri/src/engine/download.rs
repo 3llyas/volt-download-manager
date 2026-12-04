@@ -300,7 +300,9 @@ impl Download {
 
     // ------------------------------------------------------------------ lifecycle
 
-    pub async fn start(self: Arc<Self>) {
+    /// Start (or resume) the download. The status turns to "connecting" before this returns, so
+    /// the queue can count it as running straight away; the rest happens on the runtime.
+    pub fn start(self: &Arc<Self>) {
         let cancel = {
             let mut st = self.lock();
             if st.rec.active() || st.rec.status == "completed" || st.rec.status == "finishing" {
@@ -314,7 +316,11 @@ impl Download {
             st.cancel.clone()
         };
         self.changed(true);
+        let me = self.clone();
+        self.shared.rt.spawn(async move { me.run(cancel).await });
+    }
 
+    async fn run(self: Arc<Self>, cancel: CancellationToken) {
         match self.prepare(&cancel).await {
             Err(e) => self.fail(e).await,
             Ok(false) => {} // paused while connecting: pause() already wrapped up
@@ -795,7 +801,7 @@ impl Download {
         }
         self.changed(true);
         if was_active {
-            self.shared.rt.spawn(self.clone().start());
+            self.start();
         }
         Ok(())
     }

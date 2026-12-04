@@ -1,8 +1,9 @@
 //! Volt on Tauri 2: windows, commands and events around the Rust engine.
 //!
-//! Stage 1 of the migration (docs/tauri-migration.md): the main window, the progress window and
-//! regular downloads. The queue, tray, browser bridge, video, updater and installer upgrade path
-//! come in later stages; their commands answer with a short "not yet" error meanwhile.
+//! Stages 1 and 2 of the migration (docs/tauri-migration.md): the main window, the progress
+//! window, regular downloads, the main queue and its scheduler. The tray, browser bridge, video,
+//! updater and installer upgrade path come in later stages; their commands answer with a short
+//! "not yet" error meanwhile.
 
 pub mod engine;
 
@@ -45,6 +46,7 @@ impl Emitter for AppEmitter {
         match event {
             "completed" => on_completed(&self.0, &payload),
             "failed" => on_failed(&self.0, &payload),
+            "queue-finished" => on_queue_finished(&self.0, payload.as_str().unwrap_or("nothing")),
             _ => {
                 let _ = self.0.emit(event, payload);
             }
@@ -81,6 +83,28 @@ fn on_failed(app: &AppHandle, payload: &Value) {
     if app.get_webview_window(&progress_label(id)).is_none() {
         let body = format!("{}: {}", item["filename"].as_str().unwrap_or_default(), payload["error"].as_str().unwrap_or_default());
         let _ = app.notification().builder().title("Download failed").body(body).show();
+    }
+}
+
+/// The scheduler's "when the queue is done" choice.
+fn on_queue_finished(app: &AppHandle, when_done: &str) {
+    match when_done {
+        "exit" => quit(app),
+        "shutdown" => {
+            // a minute's grace, as in 0.3: `shutdown /a` cancels it
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                let _ = std::process::Command::new("shutdown").args(["/s", "/t", "60"]).creation_flags(CREATE_NO_WINDOW).spawn();
+            }
+            // Volt stays open (as in 0.3), so cancelling the shutdown leaves it running; save now.
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = app.state::<Arc<Manager>>().save_now().await;
+            });
+        }
+        _ => {}
     }
 }
 
@@ -247,18 +271,18 @@ fn queue_state(m: M) -> Value {
 }
 
 #[tauri::command]
-fn set_queued(m: M) -> Res<()> {
-    m.queue_not_yet()
+fn set_queued(m: M, ids: Vec<String>, queued: bool) {
+    m.set_queued(&ids, queued)
 }
 
 #[tauri::command]
-fn start_queue(m: M) -> Res<()> {
-    m.queue_not_yet()
+fn start_queue(m: M) {
+    m.start_queue()
 }
 
 #[tauri::command]
-fn stop_queue(m: M) -> Res<()> {
-    m.queue_not_yet()
+fn stop_queue(m: M) {
+    m.stop_queue()
 }
 
 #[tauri::command]

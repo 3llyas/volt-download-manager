@@ -317,3 +317,146 @@ async fn the_store_keeps_what_this_build_cannot_run_yet() {
     assert_eq!(saved["settings"]["theme"], "dark");
     assert_eq!(saved["settings"]["maxConnections"], 4);
 }
+
+// ---------------------------------------------------------------------- queue and scheduler (stage 2)
+
+/// Keeps every event, to check what the windows would be told.
+#[derive(Default)]
+struct Recorder(std::sync::Mutex<Vec<(String, Value)>>);
+impl Emitter for Recorder {
+    fn emit(&self, event: &str, payload: Value) {
+        self.0.lock().unwrap().push((event.to_string(), payload));
+    }
+}
+impl Recorder {
+    fn events(&self, name: &str) -> Vec<Value> {
+        self.0.lock().unwrap().iter().filter(|(e, _)| e == name).map(|(_, p)| p.clone()).collect()
+    }
+}
+
+async fn recorded_manager() -> (Arc<Manager>, Arc<Recorder>, PathBuf, tempfile::TempDir) {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_path_buf();
+    let rec = Arc::new(Recorder::default());
+    let m = Manager::load(dir.join("store.json"), &dir, rec.clone(), RetryPolicy::default()).await;
+    m.set_settings(&json!({ "downloadRoot": dir.to_string_lossy(), "useCategoryFolders": false }));
+    (m, rec, dir, tmp)
+}
+
+fn add_queued(m: &Manager, url: String, filename: &str) -> String {
+    let s = m.add(AddOptions { url, filename: Some(filename.into()), queue: true, ..Default::default() }).unwrap();
+    assert_eq!(s["status"], "queued");
+    s["id"].as_str().unwrap().to_string()
+}
+
+async fn wait_until(secs: u64, what: &str, mut cond: impl FnMut() -> bool) {
+    let until = Instant::now() + Duration::from_secs(secs);
+    while !cond() {
+        if Instant::now() > until {
+            panic!("timeout waiting for {what}");
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+fn active_count(m: &Manager, ids: &[String]) -> usize {
+    ids.iter().filter(|id| m.get(id).unwrap().active()).count()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn queue_runs_downloads_with_the_concurrency_limit_and_persists_state() {
+    let base = serve(ServerOpts { chunk_delay_ms: 2, ..Default::default() });
+    let (m, rec, dir, _tmp) = recorded_manager().await;
+    m.set_settings(&json!({ "maxConcurrent": 2 }));
+    let ids: Vec<String> = (1..=3).map(|i| add_queued(&m, format!("{base}/file.bin"), &format!("q{i}.bin"))).collect();
+    assert_eq!(active_count(&m, &ids), 0, "queued downloads wait for the queue");
+    m.start_queue();
+    let mut max_active = 0;
+    wait_until(60, "the queue to finish", || {
+        max_active = max_active.max(active_count(&m, &ids));
+        !m.queue_running()
+    })
+    .await;
+    assert!(max_active <= 2, "max active {max_active}");
+    assert_eq!(max_active, 2, "two ran at once");
+    for id in &ids {
+        let r = m.get(id).unwrap().record();
+        assert_eq!(r.status, "completed");
+        assert_eq!(sha_file(&r.final_path()), sha(body()));
+    }
+    assert_eq!(rec.events("queue-finished"), vec![json!("nothing")]);
+    assert_eq!(rec.events("queue").last().unwrap()["running"], false);
+    m.shutdown().await;
+    let store: Value = serde_json::from_slice(&std::fs::read(dir.join("store.json")).unwrap()).unwrap();
+    assert_eq!(store["downloads"].as_array().unwrap().len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pausing_a_download_in_a_running_queue_sticks_and_the_queue_still_finishes() {
+    let base = serve(ServerOpts { chunk_delay_ms: 5, ..Default::default() });
+    let (m, rec, _dir, _tmp) = recorded_manager().await;
+    m.set_settings(&json!({ "maxConcurrent": 1, "scheduler": { "whenDone": "exit" } }));
+    let a = add_queued(&m, format!("{base}/file.bin"), "a.bin");
+    let b = add_queued(&m, format!("{base}/file.bin"), "b.bin");
+    m.start_queue();
+    wait_until(30, "a to start", || m.get(&a).unwrap().status() == "downloading").await;
+    m.pause(&[a.clone()]);
+    wait_until(60, "the queue to finish", || !m.queue_running()).await;
+    assert_eq!(m.get(&a).unwrap().status(), "paused", "the user's pause sticks");
+    assert_eq!(m.get(&b).unwrap().status(), "completed", "the next one ran instead");
+    assert_eq!(rec.events("queue-finished"), vec![json!("exit")]);
+    m.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn taking_a_download_out_of_the_queue_and_back() {
+    let base = serve(ServerOpts::default());
+    let (m, _rec, _dir, _tmp) = recorded_manager().await;
+    let a = add_queued(&m, format!("{base}/file.bin"), "a.bin");
+    m.set_queued(&[a.clone()], false);
+    let r = m.get(&a).unwrap().record();
+    assert!(!r.queued);
+    assert_eq!(r.status, "paused");
+    assert_eq!(m.queue_state()["total"], 0);
+    m.set_queued(&[a.clone()], true);
+    assert_eq!(m.get(&a).unwrap().status(), "queued");
+    assert_eq!(m.queue_state()["total"], 1);
+    assert_eq!(m.queue_state()["remaining"], 1);
+    m.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_scheduler_starts_and_stops_the_queue_on_the_chosen_days_once_a_day() {
+    use chrono::NaiveDate;
+    // slow enough that the queue is still busy between the ticks below
+    let base = serve(ServerOpts { chunk_delay_ms: 100, ..Default::default() });
+    let (m, _rec, _dir, _tmp) = recorded_manager().await;
+    // 4 December 2026 is a Friday (day 5); the scheduler runs on Fridays only
+    m.set_settings(&json!({ "scheduler": { "enabled": true, "start": "02:00", "stop": "07:00", "useStop": true, "days": [5] } }));
+    let id = add_queued(&m, format!("{base}/file.bin"), "s.bin");
+    let at = |d: u32, h: u32, min: u32| NaiveDate::from_ymd_opt(2026, 12, d).unwrap().and_hms_opt(h, min, 0).unwrap();
+
+    m.scheduler_tick(at(4, 1, 59));
+    assert!(!m.queue_running(), "not before the start time");
+    m.scheduler_tick(at(4, 2, 0));
+    assert!(m.queue_running(), "starts at the start time");
+    assert!(m.get(&id).unwrap().active());
+
+    m.stop_queue();
+    wait_until(10, "the download to stop", || !m.get(&id).unwrap().active()).await;
+    m.scheduler_tick(at(4, 2, 0));
+    assert!(!m.queue_running(), "a second tick in the same minute doesn't start it again");
+
+    m.start_queue();
+    m.scheduler_tick(at(4, 7, 0));
+    assert!(!m.queue_running(), "stops at the stop time");
+    wait_until(10, "the download to stop", || !m.get(&id).unwrap().active()).await;
+
+    m.scheduler_tick(at(5, 2, 0));
+    assert!(!m.queue_running(), "Saturday isn't a chosen day");
+
+    m.set_settings(&json!({ "scheduler": { "enabled": false } }));
+    m.scheduler_tick(at(11, 2, 0));
+    assert!(!m.queue_running(), "off when the scheduler is off");
+    m.shutdown().await;
+}

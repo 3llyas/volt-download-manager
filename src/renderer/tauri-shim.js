@@ -30,7 +30,7 @@
     rename: (id, name) => call('rename', { id, name }),
     refreshAddress: (id, url) => call('refresh_address', { id, url }),
     redownload: (id) => call('redownload', { id }),
-    setQueued: () => call('set_queued'),
+    setQueued: (ids, queued) => call('set_queued', { ids, queued: !!queued }),
     startQueue: () => call('start_queue'),
     stopQueue: () => call('stop_queue'),
     queueState: () => call('queue_state'),

@@ -1,5 +1,5 @@
-//! The download list, settings and persistence to volt-store.json (port of the parts of
-//! src/main/engine/manager.js that stage 1 needs; the queue and scheduler come in stage 2).
+//! The download list, the main queue and its scheduler, settings, and persistence to
+//! volt-store.json (port of src/main/engine/manager.js; videos come in a later stage).
 //!
 //! The store is shared with the Electron build: entries this build can't run yet (video
 //! downloads) and settings it doesn't know are kept and written back unchanged.
@@ -13,12 +13,12 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 const NOT_YET: &str = "Video downloads aren't in this preview of the Tauri build yet. Use Volt 0.3 for this one.";
-const QUEUE_NOT_YET: &str = "The queue isn't in this preview of the Tauri build yet.";
 
 pub fn default_settings(home: &Path) -> Value {
     json!({
@@ -101,6 +101,9 @@ pub struct Manager {
     emitter: Arc<dyn Emitter>,
     dirty: Mutex<HashSet<String>>,
     save_due: Mutex<Option<Instant>>,
+    queue_running: AtomicBool,
+    /// The minute (with its date) the scheduler last started and stopped the queue.
+    sched_last: Mutex<(String, String)>,
 }
 
 impl Manager {
@@ -153,9 +156,12 @@ impl Manager {
             emitter,
             dirty: Mutex::new(HashSet::new()),
             save_due: Mutex::new(None),
+            queue_running: AtomicBool::new(false),
+            sched_last: Mutex::new((String::new(), String::new())),
         });
         m.apply_limiter();
         m.shared.rt.spawn(Self::event_loop(Arc::downgrade(&m), rx));
+        m.shared.rt.spawn(Self::scheduler_loop(Arc::downgrade(&m)));
         m
     }
 
@@ -195,13 +201,20 @@ impl Manager {
                 if let Some(d) = self.get(&id) {
                     self.emitter.emit("completed", d.snapshot());
                 }
+                self.pump();
+                self.check_queue_done();
             }
             DlEvent::Failed { id, error } => {
                 if let Some(d) = self.get(&id) {
                     self.emitter.emit("failed", json!({ "item": d.snapshot(), "error": error }));
                 }
+                self.pump();
+                self.check_queue_done();
             }
-            DlEvent::Stopped { .. } => {}
+            DlEvent::Stopped { .. } => {
+                self.pump();
+                self.check_queue_done();
+            }
         }
     }
 
@@ -296,6 +309,7 @@ impl Manager {
         self.apply_limiter();
         self.save();
         self.emitter.emit("settings", s.clone());
+        self.pump(); // the number of downloads at once may have changed
         s
     }
 
@@ -378,7 +392,11 @@ impl Manager {
         self.emitter.emit("added", snap.clone());
         self.save();
         if o.start.unwrap_or(true) && !o.queue {
-            self.shared.rt.spawn(d.start());
+            d.start();
+        }
+        if o.queue {
+            self.pump();
+            self.emitter.emit("queue", self.queue_state());
         }
         Ok(snap)
     }
@@ -407,7 +425,7 @@ impl Manager {
     pub fn start(&self, ids: &[String]) -> Result<(), String> {
         for id in ids {
             let d = self.require(id)?;
-            self.shared.rt.spawn(d.start());
+            d.start();
         }
         Ok(())
     }
@@ -421,6 +439,7 @@ impl Manager {
     }
 
     pub fn pause_all(&self) {
+        self.queue_running.store(false, Ordering::SeqCst);
         for d in self.files() {
             d.pause();
         }
@@ -525,7 +544,11 @@ impl Manager {
         Some((r.final_path(), PathBuf::from(&r.dir), r.status == "completed"))
     }
 
-    // ------------------------------------------------------------------ queue (stage 2)
+    // ------------------------------------------------------------------ queue
+
+    pub fn queue_running(&self) -> bool {
+        self.queue_running.load(Ordering::SeqCst)
+    }
 
     pub fn queue_state(&self) -> Value {
         let items = self.items.lock().unwrap();
@@ -536,11 +559,160 @@ impl Manager {
                 Item::Other(v) => v.get("queued").and_then(Value::as_bool).filter(|&q| q).map(|_| v["status"].as_str().unwrap_or("").to_string()),
             })
             .collect();
-        json!({ "running": false, "total": queued.len(), "remaining": queued.iter().filter(|s| *s != "completed").count() })
+        json!({ "running": self.queue_running(), "total": queued.len(), "remaining": queued.iter().filter(|s| *s != "completed").count() })
     }
 
-    pub fn queue_not_yet<T>(&self) -> Result<T, String> {
-        Err(QUEUE_NOT_YET.into())
+    /// Put downloads in the main queue or take them out. Downloads in the queue that aren't
+    /// running wait as "queued"; taken out, they are "paused".
+    pub fn set_queued(&self, ids: &[String], queued: bool) {
+        for id in ids {
+            let Some(d) = self.get(id) else { continue };
+            let changed = d.with_record(|r| {
+                if r.status == "completed" {
+                    return false;
+                }
+                r.queued = queued;
+                if !r.active() && r.status != "finishing" {
+                    r.status = if queued { "queued".into() } else { "paused".into() };
+                }
+                true
+            });
+            if changed {
+                d.changed(true);
+            }
+        }
+        if queued {
+            self.pump();
+        }
+        self.emitter.emit("queue", self.queue_state());
+    }
+
+    pub fn start_queue(&self) {
+        self.queue_running.store(true, Ordering::SeqCst);
+        for d in self.files() {
+            let woke = d.with_record(|r| {
+                let wake = r.queued && (r.status == "paused" || r.status == "error");
+                if wake {
+                    r.status = "queued".into();
+                    r.error = None;
+                }
+                wake
+            });
+            if woke {
+                d.changed(true);
+            }
+        }
+        self.pump();
+        self.emitter.emit("queue", self.queue_state());
+        self.check_queue_done(); // nothing to do: finish at once
+    }
+
+    pub fn stop_queue(&self) {
+        self.queue_running.store(false, Ordering::SeqCst);
+        for d in self.files() {
+            if d.with_record(|r| r.queued) {
+                d.pause();
+            }
+        }
+        self.emitter.emit("queue", self.queue_state());
+    }
+
+    /// Start waiting downloads, in list order, while fewer than `maxConcurrent` are running.
+    ///
+    /// Only downloads waiting as "queued" start. The Node version also restarted queued
+    /// downloads the user had paused, so pausing one in a running queue didn't stick.
+    pub fn pump(&self) {
+        if !self.queue_running() {
+            return;
+        }
+        let max = self.shared.setting_u64("maxConcurrent", 3).max(1) as usize;
+        let files = self.files();
+        let running = files.iter().filter(|d| d.active()).count();
+        let mut slots = max.saturating_sub(running);
+        for d in files {
+            if slots == 0 {
+                break;
+            }
+            if d.with_record(|r| r.queued && r.status == "queued") {
+                d.start(); // turns "connecting" before it returns, so the count stays right
+                slots -= 1;
+            }
+        }
+    }
+
+    /// The queue is done when nothing in it is waiting or running. Then it stops, and the
+    /// app is told what to do next (the scheduler's "when done" setting).
+    fn check_queue_done(&self) {
+        if !self.queue_running() {
+            return;
+        }
+        let busy = self
+            .files()
+            .iter()
+            .any(|d| d.with_record(|r| r.queued && matches!(r.status.as_str(), "queued" | "connecting" | "downloading" | "finishing")));
+        if busy {
+            return;
+        }
+        if self.queue_running.swap(false, Ordering::SeqCst) {
+            self.emitter.emit("queue", self.queue_state());
+            let when_done = self
+                .shared
+                .settings
+                .read()
+                .unwrap()
+                .pointer("/scheduler/whenDone")
+                .and_then(Value::as_str)
+                .unwrap_or("nothing")
+                .to_string();
+            self.emitter.emit("queue-finished", Value::String(when_done));
+        }
+    }
+
+    // ------------------------------------------------------------------ scheduler
+
+    async fn scheduler_loop(me: Weak<Manager>) {
+        let mut tick = tokio::time::interval(Duration::from_secs(20));
+        loop {
+            tick.tick().await;
+            let Some(m) = me.upgrade() else { return };
+            m.scheduler_tick(chrono::Local::now().naive_local());
+        }
+    }
+
+    /// Start (and optionally stop) the queue at the times set in the scheduler, on the chosen
+    /// days (0 = Sunday). Each runs once per day, however often this is called in that minute.
+    pub fn scheduler_tick(&self, now: chrono::NaiveDateTime) {
+        use chrono::{Datelike, Timelike};
+        let s = self.shared.settings.read().unwrap().get("scheduler").cloned().unwrap_or(Value::Null);
+        if s.get("enabled").and_then(Value::as_bool) != Some(true) {
+            return;
+        }
+        let day = now.weekday().num_days_from_sunday() as u64;
+        let on_day = s.get("days").and_then(Value::as_array).is_some_and(|d| d.iter().any(|v| v.as_u64() == Some(day)));
+        if !on_day {
+            return;
+        }
+        let hm = format!("{:02}:{:02}", now.hour(), now.minute());
+        let key = format!("{hm} {}", now.date());
+        let (start, stop) = {
+            let mut last = self.sched_last.lock().unwrap();
+            let start = s.get("start").and_then(Value::as_str) == Some(hm.as_str()) && last.0 != key;
+            if start {
+                last.0 = key.clone();
+            }
+            let use_stop = s.get("useStop").and_then(Value::as_bool) == Some(true);
+            let stop = use_stop && s.get("stop").and_then(Value::as_str) == Some(hm.as_str()) && last.1 != key;
+            if stop {
+                last.1 = key;
+            }
+            (start, stop)
+        };
+        if start {
+            self.start_queue();
+        }
+        if stop {
+            self.stop_queue();
+        }
     }
 
     // ------------------------------------------------------------------ shutdown

@@ -79,8 +79,18 @@ None of this is installed yet:
 - Fixed while porting: when connections drop out, a free one now picks up an orphaned segment before splitting a busy one. The Node engine has the same flaw.
 - Lesson: a command that opens a window must be `async`. Building a window in a sync command deadlocks on Windows.
 
+**Stage 2 (done):**
+- The queue in Rust (`engine/manager.rs`): adding to and taking out of the queue, Start/Stop queue, a running queue starts waiting downloads up to "max downloads at once", and the queue state is sent to the renderer as before.
+- When the queue empties, "When done" runs: quit Volt, or shut Windows down (`shutdown /s /t 60`, so it can still be cancelled; Volt stays open and saves first).
+- The scheduler checks every 20 seconds, starts and stops the queue on the chosen days, and fires each at most once a day.
+- Differences from 0.3, on purpose:
+  - Pausing a download in a running queue sticks; the queue doesn't restart it, it moves on and can still finish.
+  - Start queue also retries queued downloads that failed.
+  - The queue counts as done once nothing in it is waiting or running, so a paused or failed one doesn't keep it open forever.
+- Tests: 4 more engine tests (13 in all): the concurrency limit and saved state, a pause inside a running queue, taking a download out and back in, and the scheduler's days and once-a-day rule.
+- Checked on Windows 11: three 60 MB downloads queued with 2 at once and a 6 MB/s limit; never more than 2 ran, the third started when a slot freed, the queue stopped itself at the end, and all three files were byte-identical.
+
 **Not yet:**
-- The queue and scheduler (stage 2).
 - The bridge, tray, single instance, `Volt.exe <url>`, clipboard watcher and taskbar progress (stage 3).
 - Video (stage 4).
 - The updater, the installer and the 0.3 upgrade path (stage 5).

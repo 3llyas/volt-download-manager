@@ -36,6 +36,7 @@ regex = "1"
 rand = "0.8"
 fs4 = "0.13"
 dirs = "6"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 [dev-dependencies]
 sha2 = "0.10"
