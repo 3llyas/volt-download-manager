@@ -75,6 +75,21 @@ jobs:
           node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));Object.assign(p.build.publish[0],{owner:process.env.OWNER,repo:process.env.REPO});fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
           echo "Publishing to $OWNER/$REPO"
 
+      # electron-builder uploads its files in parallel, and each upload that finds no release creates
+      # one, so a tag push used to end up with two releases for the same tag (v0.3.0 did). Create it
+      # first, as a pre-release so installed copies don't see it before the files are up; the last
+      # step makes it the latest release.
+      - name: Create the release before uploading
+        if: steps.done.outputs.skip != 'true' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME exists; uploading to it."
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease \
+              --title "${GITHUB_REF_NAME#v}" --generate-notes
+          fi
+
       - name: Build and publish
         if: steps.done.outputs.skip != 'true'
         run: npx electron-builder --win --publish always
