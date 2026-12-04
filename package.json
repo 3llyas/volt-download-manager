@@ -2,7 +2,7 @@
   "name": "volt-download-manager",
   "productName": "Volt Download Manager",
   "version": "0.3.0",
-  "description": "Volt Download Manager \u2014 a fast, segmented download manager with a familiar layout.",
+  "description": "Volt Download Manager — a fast, segmented download manager with a familiar layout.",
   "main": "src/main/main.js",
   "license": "MIT",
   "scripts": {
@@ -11,9 +11,15 @@
     "dist": "electron-builder --win",
     "dist:linux": "electron-builder --linux",
     "dist:msi": "bash build/msi/build.sh",
-    "release": "electron-builder --win --publish always"
+    "release": "electron-builder --win --publish always",
+    "stage-web": "node scripts/stage-web.js",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
+    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
     "electron": "^45.6.0",
     "electron-builder": "^26.18.0"
   },

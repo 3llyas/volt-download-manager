@@ -62,6 +62,31 @@ None of this is installed yet:
 - Visual Studio 2022 Build Tools with the "Desktop development with C++" workload (MSVC + Windows SDK, several GB)
 - `npm i -D @tauri-apps/cli@^2`
 
+## Status
+
+**Decision: A, porting the engine to Rust, in stages.**
+
+**Stage 1 (done, `0.4.0-alpha.1`):**
+- `src-tauri/` holds the app; the identifier is `app.volt.downloadmanager` and the binary is `Volt.exe`.
+- `scripts/stage-web.js` copies the renderer into `web/` for Tauri.
+- `src/renderer/tauri-shim.js` provides `window.volt` and the caption buttons; it does nothing under Electron.
+- The Rust engine (`src-tauri/src/engine/`) covers segmented downloads with dynamic splitting, pause and resume, retries, the global and per-file speed limits, refreshing a link, and the download list with its store.
+- The store is shared with 0.3: entries it can't run yet (videos) and unknown settings are written back unchanged.
+- The main and progress windows work, with toasts.
+- Debug builds use `%APPDATA%\Volt Download Manager (Tauri dev)`, or `VOLT_USER_DATA`, so they never touch real data.
+- Tests: `npm run test:rust` (6 unit tests, plus 9 engine tests against a local Range server).
+- Checked on Windows 11: a 60 MB download over 8 connections, byte-identical; the speed limiter; the progress and completion windows; the list restored from the store.
+- Fixed while porting: when connections drop out, a free one now picks up an orphaned segment before splitting a busy one. The Node engine has the same flaw.
+- Lesson: a command that opens a window must be `async`. Building a window in a sync command deadlocks on Windows.
+
+**Not yet:**
+- The queue and scheduler (stage 2).
+- The bridge, tray, single instance, `Volt.exe <url>`, clipboard watcher and taskbar progress (stage 3).
+- Video (stage 4).
+- The updater, the installer and the 0.3 upgrade path (stage 5).
+- Snap layouts on the maximize button.
+- Closing the main window quits, since there's no tray yet.
+
 ## Steps
 
 1. Install the toolchain. Scaffold `src-tauri/` (`tauri init`) with identifier `app.volt.downloadmanager`, product name "Volt Download Manager" and binary `Volt`.

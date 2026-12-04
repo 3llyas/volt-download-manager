@@ -1,0 +1,49 @@
+[package]
+name = "volt"
+version = "0.4.0-alpha.1"
+description = "Volt Download Manager"
+authors = ["3llyas"]
+edition = "2021"
+rust-version = "1.80"
+
+[lib]
+name = "volt_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "Volt"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-notification = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
+tokio-util = "0.7"
+reqwest = { version = "0.12", default-features = false, features = ["stream", "native-tls", "charset", "http2"] }
+futures-util = "0.3"
+indexmap = { version = "2", features = ["serde"] }
+url = "2"
+percent-encoding = "2"
+regex = "1"
+rand = "0.8"
+fs4 = "0.13"
+dirs = "6"
+
+[dev-dependencies]
+sha2 = "0.10"
+tempfile = "3"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

@@ -132,6 +132,20 @@ u { text-decoration: underline; text-underline-offset: 1px; }
 .titlebar .drag { flex: 1; align-self: stretch; }
 body.has-overlay .titlebar { padding-right: 140px; }
 body.is-mac .titlebar { padding-left: 78px; }
+
+/* Tauri build: caption buttons drawn by tauri-shim.js, sized and coloured like Windows 11's own. */
+.captions { position: fixed; top: 0; right: 0; z-index: 1000; display: flex; height: 32px; }
+.captions button {
+  width: 46px; height: 32px; border: 0; border-radius: 0; padding: 0;
+  background: transparent; color: var(--text);
+  font: 10px/32px 'Segoe Fluent Icons', 'Segoe MDL2 Assets', sans-serif;
+}
+.captions button:hover { background: rgba(0, 0, 0, .06); }
+.captions button:active { background: rgba(0, 0, 0, .1); }
+[data-theme="dark"] .captions button:hover { background: rgba(255, 255, 255, .08); }
+[data-theme="dark"] .captions button:active { background: rgba(255, 255, 255, .05); }
+.captions .caption-close:hover { background: #c42b1c; color: #fff; }
+.captions .caption-close:active { background: #c84031; color: #fff; }
 .app-icon { width: 16px; height: 16px; }
 .app-title { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
