@@ -1,0 +1,72 @@
+# Tauri 2 migration plan
+
+Branch: `tauri-2-migration` (from `v0.3.0`, `af0b781`).
+
+## Where we start
+
+| Part | Lines | Electron-specific? |
+|---|---|---|
+| `src/renderer/` (app.js, ui.js, format.js, styles.css, index.html) | ~2,650 | No. It only talks to `window.volt` (preload.js). |
+| `src/main/engine/` (download, manager, limiter, http, util) | ~1,000 | No. Plain Node (`http`, `https`, `fs`, `events`). |
+| `src/main/video/` (ytdlp, tools, pgp, cookies) | ~1,000 | Only one trick: yt-dlp borrows `Volt.exe` as its JS runtime (`ELECTRON_RUN_AS_NODE`). |
+| `src/main/bridge.js` | ~100 | No (Node `http` on 127.0.0.1:6830). |
+| `src/main/main.js`, `preload.js`, `updater.js` | ~600 | Yes. This is what Tauri replaces. |
+
+The renderer can stay as is. A small `tauri-shim.js` gives it the same `window.volt` object
+on top of `invoke()` and `listen()`, so `app.js` and `ui.js` don't change. The preload has 37 calls and 11 events.
+
+## Electron → Tauri 2 mapping
+
+| Electron | Tauri 2 |
+|---|---|
+| `BrowserWindow` (main + progress windows) | `WebviewWindow` (two labels: `main`, `progress-<id>`) |
+| `titleBarOverlay` (native caption buttons) | Tauri has no overlay on Windows. Use `decorations: false` and draw min/max/close in the renderer, with `data-tauri-drag-region`. Snap layouts need the max button to answer `WM_NCHITTEST` (`window-vibrancy`/`tauri-plugin-decorum`, or our own hit-test). |
+| `Tray`, `Menu` | `tauri::tray::TrayIconBuilder`, `tauri::menu` |
+| `Notification` (toasts) | `tauri-plugin-notification` |
+| `dialog.showOpenDialog` | `tauri-plugin-dialog` |
+| `clipboard.readText/writeText` (and the clipboard watcher) | `tauri-plugin-clipboard-manager` |
+| `shell.openPath/showItemInFolder/openExternal` | `tauri-plugin-opener` |
+| `requestSingleInstanceLock` + `second-instance` (`Volt.exe <url>`) | `tauri-plugin-single-instance` (passes argv) |
+| `setProgressBar` (taskbar progress) | `Window::set_progress_bar` |
+| `powerSaveBlocker` | `keepawake` crate (or `SetThreadExecutionState` through `windows` crate) |
+| `nativeTheme` | `Window::theme()` + `tauri://theme-changed` |
+| `setAppUserModelId` | Set by the NSIS bundle from `identifier`. Keep `app.volt.downloadmanager`. |
+| `electron-updater` | `tauri-plugin-updater` (needs an updater signing key and a `latest.json` feed) |
+| `electron-builder` NSIS | `tauri build` NSIS bundle (`bundle.windows.nsis`, `installMode: currentUser`) |
+
+## The decision: what happens to the engine
+
+**A. Port the engine to Rust.** Use `reqwest` + `tokio` for segmented Range downloads, a token-bucket limiter, a queue and scheduler, `serde_json` for the store, `axum`/`hyper` for the bridge, and `tokio::process` for yt-dlp.
+- Gains: about a 10 MB installer (it's 122 MB now), low memory, one process, no Node to ship.
+- Costs: about 2,000 lines to rewrite and the 27 Node tests to re-create in Rust. It's the bigger job. Do it in stages: download → manager/queue → bridge → video.
+
+**B. Keep the Node engine as a sidecar.** Ship a Node binary (or a `node --experimental-sea` / `pkg` single executable) as a Tauri sidecar. The Rust side only proxies `invoke` ↔ JSON lines on the sidecar's stdio.
+- Gains: fastest path. The engine and its tests stay untouched, and yt-dlp still gets a JS runtime from the sidecar.
+- Costs: the installer stays around 40–50 MB (Node itself), there are two processes, and most of Tauri's size and memory gains are gone.
+
+A hybrid also works: start with B to ship sooner, then replace the sidecar module by module with A.
+
+## Things to watch either way
+
+- **Data location:** Tauri's default `app_data_dir` would be `%APPDATA%\app.volt.downloadmanager`. Point it at `%APPDATA%\Volt Download Manager` so `volt-store.json`, `tools\` and `cookies\` carry over.
+- **Upgrading 0.3.x users:** installed Electron copies check `latest.yml` through electron-updater. The first Tauri release has to publish its NSIS installer with a `latest.yml` (sha512 and size) as well as `latest.json`. Then 0.3.x upgrades itself once, and Tauri's updater takes over. The Tauri installer must also remove the Electron install (its uninstall entry and `%LOCALAPPDATA%\Programs\Volt Download Manager`) without touching user data.
+- **yt-dlp's JS runtime:** without Electron there's no `Volt.exe`-as-Node. Option A: `tools.js` installs Deno (yt-dlp's default runtime, signed releases). Option B: point `--js-runtimes node:` at the sidecar.
+- **WebView2** ships with Windows 11. For Windows 10, use the NSIS `webviewInstallMode: downloadBootstrapper`.
+- **CSP:** keep it local-only (`default-src 'self'`). Thumbnails stay as data: URLs from the backend.
+- **Release workflow:** switch to `tauri-apps/tauri-action` on `windows-latest`. Add the updater signing key as a repo secret (`TAURI_SIGNING_PRIVATE_KEY`).
+
+## Toolchain needed on this PC
+
+None of this is installed yet:
+- Rust (`winget install Rustlang.Rustup`, stable `x86_64-pc-windows-msvc`)
+- Visual Studio 2022 Build Tools with the "Desktop development with C++" workload (MSVC + Windows SDK, several GB)
+- `npm i -D @tauri-apps/cli@^2`
+
+## Steps
+
+1. Install the toolchain. Scaffold `src-tauri/` (`tauri init`) with identifier `app.volt.downloadmanager`, product name "Volt Download Manager" and binary `Volt`.
+2. Add `src/renderer/tauri-shim.js` (the `window.volt` API over `invoke`/`listen`). Main window, custom caption buttons in the Win32 style (BRAND.md), theme.
+3. Engine (A or B), the bridge on 6830, the progress window, tray, toasts, taskbar progress, single instance + `Volt.exe <url>`.
+4. Video: the yt-dlp runtime, cookies, tools install.
+5. Updater, NSIS bundle, upgrade path from 0.3.x, release workflow.
+6. Check on Windows 11 against the same list as 0.3.0 (HANDOFF.md › Checked on Windows 11).
