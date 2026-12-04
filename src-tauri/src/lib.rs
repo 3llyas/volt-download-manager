@@ -1,18 +1,29 @@
 //! Volt on Tauri 2: windows, commands and events around the Rust engine.
 //!
-//! Stages 1 and 2 of the migration (docs/tauri-migration.md): the main window, the progress
-//! window, regular downloads, the main queue and its scheduler. The tray, browser bridge, video,
-//! updater and installer upgrade path come in later stages; their commands answer with a short
+//! Stages 1 to 3 of the migration (docs/tauri-migration.md): the main and progress windows,
+//! regular downloads, the main queue and its scheduler, the browser bridge, the tray, a single
+//! instance (`Volt.exe <url>`), the clipboard watcher and taskbar progress. Video, the updater
+//! and the installer upgrade path come in later stages; their commands answer with a short
 //! "not yet" error meanwhile.
 
+pub mod bridge;
+pub mod desktop;
 pub mod engine;
 
+use bridge::{Bridge, BridgeAdd, BridgeHandler, BridgeVideo};
+use desktop::{Activity, Taskbar};
 use engine::manager::{AddOptions, InspectOptions};
 use engine::{Emitter, Manager, RetryPolicy};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::Arc;
-use tauri::{AppHandle, Emitter as _, Manager as _, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tauri::image::Image;
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::window::{ProgressBarState, ProgressBarStatus};
+use tauri::{AppHandle, Emitter as _, Manager as _, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
@@ -39,6 +50,29 @@ fn data_dir() -> PathBuf {
     }
 }
 
+const TRAY: &str = "volt";
+
+/// The desktop shell's own state, beside the engine's.
+#[derive(Default)]
+struct Ui {
+    /// Dialogs for the main window (add a link, a batch, a video), held until its page listens.
+    prompts: Mutex<Prompts>,
+    bridge: tokio::sync::Mutex<Option<Bridge>>,
+    /// The port the bridge listens on, 0 if it isn't running.
+    bridge_port: AtomicU16,
+    speed_item: Mutex<Option<CheckMenuItem<Wry>>>,
+    tooltip: Mutex<String>,
+    taskbar: Mutex<Option<Taskbar>>,
+    #[cfg(windows)]
+    awake: Mutex<Option<awake::KeepAwake>>,
+}
+
+#[derive(Default)]
+struct Prompts {
+    ready: bool,
+    pending: Vec<(String, Value)>,
+}
+
 struct AppEmitter(AppHandle);
 
 impl Emitter for AppEmitter {
@@ -47,6 +81,14 @@ impl Emitter for AppEmitter {
             "completed" => on_completed(&self.0, &payload),
             "failed" => on_failed(&self.0, &payload),
             "queue-finished" => on_queue_finished(&self.0, payload.as_str().unwrap_or("nothing")),
+            "updates" => {
+                let _ = self.0.emit(event, payload);
+                refresh_status(&self.0);
+            }
+            "settings" => {
+                sync_tray_menu(&self.0, &payload);
+                let _ = self.0.emit(event, payload);
+            }
             _ => {
                 let _ = self.0.emit(event, payload);
             }
@@ -54,12 +96,17 @@ impl Emitter for AppEmitter {
     }
 }
 
+fn setting(app: &AppHandle, key: &str) -> Value {
+    app.try_state::<Arc<Manager>>().map(|m| m.settings()[key].clone()).unwrap_or(Value::Null)
+}
+
 fn setting_bool(app: &AppHandle, key: &str, default: bool) -> bool {
-    app.state::<Arc<Manager>>().settings().get(key).and_then(Value::as_bool).unwrap_or(default)
+    setting(app, key).as_bool().unwrap_or(default)
 }
 
 fn on_completed(app: &AppHandle, item: &Value) {
     let _ = app.emit("updates", json!([item]));
+    refresh_status(app);
     let id = item["id"].as_str().unwrap_or_default();
     if let Some(w) = app.get_webview_window(&progress_label(id)) {
         if setting_bool(app, "showCompleteDialog", true) {
@@ -79,6 +126,7 @@ fn on_completed(app: &AppHandle, item: &Value) {
 fn on_failed(app: &AppHandle, payload: &Value) {
     let item = &payload["item"];
     let _ = app.emit("updates", json!([item]));
+    refresh_status(app);
     let id = item["id"].as_str().unwrap_or_default();
     if app.get_webview_window(&progress_label(id)).is_none() {
         let body = format!("{}: {}", item["filename"].as_str().unwrap_or_default(), payload["error"].as_str().unwrap_or_default());
@@ -168,6 +216,256 @@ fn show_progress_window(app: &AppHandle, id: &str, force: bool) {
     }
 }
 
+/// Opens a dialog in the main window: `prompt-add` (one link, or the Add URL dialog when it has
+/// none), `prompt-batch` or `prompt-video`. Until the window's page listens, it waits.
+fn prompt(app: &AppHandle, event: &str, payload: Value) {
+    show_main_window(app);
+    let ui = app.state::<Ui>();
+    let mut p = ui.prompts.lock().unwrap();
+    if p.ready {
+        let _ = app.emit_to("main", event, payload);
+    } else {
+        p.pending.push((event.to_string(), payload));
+    }
+}
+
+// ---------------------------------------------------------------------- tray and status
+
+fn create_tray(app: &AppHandle) -> tauri::Result<()> {
+    let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
+    let speed = CheckMenuItem::with_id(app, "speed", "Speed limiter", true, setting_bool(app, "speedLimitEnabled", false), None::<&str>)?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &item("open", "Open Volt Download Manager")?,
+            &item("add", "Add URL…")?,
+            &PredefinedMenuItem::separator(app)?,
+            &item("start-queue", "Start queue")?,
+            &item("stop-all", "Stop all downloads")?,
+            &speed,
+            &PredefinedMenuItem::separator(app)?,
+            &item("exit", "Exit")?,
+        ],
+    )?;
+    TrayIconBuilder::with_id(TRAY)
+        .icon(Image::from_bytes(include_bytes!("../../assets/tray.png"))?)
+        .tooltip("Volt Download Manager")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| {
+            let app = app.clone();
+            let id = event.id().as_ref().to_string();
+            // off the event loop: these may open a window
+            tauri::async_runtime::spawn(async move {
+                let m = app.state::<Arc<Manager>>();
+                match id.as_str() {
+                    "open" => show_main_window(&app),
+                    "add" => prompt(&app, "prompt-add", json!({})),
+                    "start-queue" => m.start_queue(),
+                    "stop-all" => m.pause_all(),
+                    "speed" => {
+                        // from the setting, not the menu's own tick, which Windows has already flipped
+                        let on = !setting_bool(&app, "speedLimitEnabled", false);
+                        m.set_settings(&json!({ "speedLimitEnabled": on }));
+                    }
+                    "exit" => quit(&app),
+                    _ => {}
+                }
+            });
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                let app = tray.app_handle().clone();
+                tauri::async_runtime::spawn(async move { show_main_window(&app) });
+            }
+        })
+        .build(app)?;
+    *app.state::<Ui>().speed_item.lock().unwrap() = Some(speed);
+    Ok(())
+}
+
+fn sync_tray_menu(app: &AppHandle, settings: &Value) {
+    if let Some(ui) = app.try_state::<Ui>() {
+        if let Some(item) = ui.speed_item.lock().unwrap().as_ref() {
+            let _ = item.set_checked(settings["speedLimitEnabled"].as_bool().unwrap_or(false));
+        }
+    }
+}
+
+/// The tray's tooltip, the taskbar button's progress, and keeping Windows awake while
+/// something downloads.
+fn refresh_status(app: &AppHandle) {
+    let (Some(m), Some(ui)) = (app.try_state::<Arc<Manager>>(), app.try_state::<Ui>()) else { return };
+    let (active, speed, total, done) = m.activity();
+    let a = Activity { active, speed, total, done };
+
+    let tip = a.tooltip();
+    let mut last_tip = ui.tooltip.lock().unwrap();
+    if *last_tip != tip {
+        if let Some(tray) = app.tray_by_id(TRAY) {
+            let _ = tray.set_tooltip(Some(&tip));
+        }
+        *last_tip = tip;
+    }
+
+    let bar = a.taskbar();
+    let mut last_bar = ui.taskbar.lock().unwrap();
+    if *last_bar != Some(bar) {
+        if let Some(w) = app.get_webview_window("main") {
+            let (status, progress) = match bar {
+                Taskbar::None => (ProgressBarStatus::None, None),
+                Taskbar::Indeterminate => (ProgressBarStatus::Indeterminate, None),
+                Taskbar::Percent(p) => (ProgressBarStatus::Normal, Some(p)),
+            };
+            let _ = w.set_progress_bar(ProgressBarState { status: Some(status), progress });
+        }
+        *last_bar = Some(bar);
+    }
+
+    #[cfg(windows)]
+    {
+        let mut awake = ui.awake.lock().unwrap();
+        if active > 0 && awake.is_none() {
+            *awake = awake::KeepAwake::start();
+        } else if active == 0 {
+            *awake = None;
+        }
+    }
+}
+
+#[cfg(windows)]
+mod awake {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Power::{PowerClearRequest, PowerCreateRequest, PowerRequestSystemRequired, PowerSetRequest};
+    use windows_sys::Win32::System::Threading::{POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0};
+
+    /// Keeps Windows from sleeping while it lives, as 0.3's `powerSaveBlocker` did.
+    pub struct KeepAwake(HANDLE);
+
+    // The handle is a kernel object, usable from any thread.
+    unsafe impl Send for KeepAwake {}
+
+    impl KeepAwake {
+        pub fn start() -> Option<KeepAwake> {
+            let mut reason: Vec<u16> = "Volt is downloading".encode_utf16().chain(Some(0)).collect();
+            let ctx = REASON_CONTEXT {
+                Version: 0, // POWER_REQUEST_CONTEXT_VERSION
+                Flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING,
+                Reason: REASON_CONTEXT_0 { SimpleReasonString: reason.as_mut_ptr() },
+            };
+            unsafe {
+                let h = PowerCreateRequest(&ctx);
+                if h.is_null() || h == INVALID_HANDLE_VALUE {
+                    return None;
+                }
+                if PowerSetRequest(h, PowerRequestSystemRequired) == 0 {
+                    CloseHandle(h);
+                    return None;
+                }
+                Some(KeepAwake(h))
+            }
+        }
+    }
+
+    impl Drop for KeepAwake {
+        fn drop(&mut self) {
+            unsafe {
+                PowerClearRequest(self.0, PowerRequestSystemRequired);
+                CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------- browser bridge
+
+struct AppBridge(AppHandle);
+
+impl BridgeHandler for AppBridge {
+    fn ping(&self) -> Value {
+        json!({ "app": "volt", "version": self.0.package_info().version.to_string(), "extensions": setting(&self.0, "captureExtensions") })
+    }
+
+    fn add(&self, item: BridgeAdd) {
+        let app = &self.0;
+        if setting_bool(app, "showFileInfoDialog", true) {
+            let mut v = serde_json::to_value(&item).unwrap_or_default();
+            v["source"] = "browser".into();
+            return prompt(app, "prompt-add", v);
+        }
+        let opts = AddOptions {
+            url: item.url,
+            referrer: item.referrer,
+            cookies: item.cookies,
+            user_agent: item.user_agent,
+            filename: item.filename,
+            start: Some(true),
+            ..Default::default()
+        };
+        match app.state::<Arc<Manager>>().add(opts) {
+            Ok(s) => show_progress_window(app, s["id"].as_str().unwrap_or_default(), false),
+            Err(e) => eprintln!("Could not add the browser's download: {e}"),
+        }
+    }
+
+    fn batch(&self, urls: Vec<String>) {
+        prompt(&self.0, "prompt-batch", json!(urls));
+    }
+
+    fn video(&self, video: BridgeVideo) {
+        // The site's cookies are kept for the video's download in stage 4; the dialog opens now.
+        prompt(&self.0, "prompt-video", json!({ "url": video.url, "title": video.title, "media": video.media }));
+    }
+}
+
+fn bridge_port_setting(app: &AppHandle) -> u16 {
+    let v = setting(app, "browserPort");
+    let port = v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())).unwrap_or(6830);
+    u16::try_from(port).ok().filter(|p| *p != 0).unwrap_or(6830)
+}
+
+/// (Re)starts the bridge on the port in the settings.
+async fn restart_bridge(app: AppHandle) {
+    let ui = app.state::<Ui>();
+    let mut slot = ui.bridge.lock().await;
+    if let Some(old) = slot.take() {
+        old.close().await;
+    }
+    ui.bridge_port.store(0, Ordering::Relaxed);
+    let port = bridge_port_setting(&app);
+    match Bridge::start(port, Arc::new(AppBridge(app.clone()))).await {
+        Ok(b) => {
+            ui.bridge_port.store(b.port, Ordering::Relaxed);
+            *slot = Some(b);
+        }
+        Err(e) => eprintln!("Browser bridge failed on port {port}: {e}"),
+    }
+}
+
+// ---------------------------------------------------------------------- clipboard watcher
+
+/// Every 1.5 seconds, while "watch the clipboard" is on: a newly copied link to a file type in
+/// the capture list opens the add dialog.
+async fn watch_clipboard(app: AppHandle) {
+    let mut last = String::new();
+    let mut tick = tokio::time::interval(Duration::from_millis(1500));
+    loop {
+        tick.tick().await;
+        if !setting_bool(&app, "clipboardMonitor", false) {
+            continue;
+        }
+        let text = app.clipboard().read_text().unwrap_or_default().trim().to_string();
+        if text == last {
+            continue;
+        }
+        last = text;
+        let exts = setting(&app, "captureExtensions");
+        if let Some(url) = desktop::clipboard_link(&last, exts.as_str().unwrap_or("")) {
+            prompt(&app, "prompt-add", json!({ "url": url, "source": "clipboard" }));
+        }
+    }
+}
+
 // ---------------------------------------------------------------------- commands
 
 type M<'a> = tauri::State<'a, Arc<Manager>>;
@@ -183,8 +481,12 @@ fn settings(m: M) -> Value {
 }
 
 #[tauri::command]
-fn set_settings(m: M, patch: Value) -> Value {
-    m.set_settings(&patch)
+fn set_settings(app: AppHandle, m: M, patch: Value) -> Value {
+    let s = m.set_settings(&patch);
+    if patch.get("browserPort").is_some() {
+        tauri::async_runtime::spawn(restart_bridge(app));
+    }
+    s
 }
 
 #[tauri::command]
@@ -354,6 +656,20 @@ async fn show_main(app: AppHandle) {
     show_main_window(&app)
 }
 
+/// The main window's page listens for dialogs now: send it any that waited.
+#[tauri::command]
+fn main_ready(app: AppHandle, window: WebviewWindow) {
+    if window.label() != "main" {
+        return;
+    }
+    let ui = app.state::<Ui>();
+    let mut p = ui.prompts.lock().unwrap();
+    p.ready = true;
+    for (event, payload) in p.pending.drain(..) {
+        let _ = app.emit_to("main", &event, payload);
+    }
+}
+
 #[tauri::command]
 fn clipboard(app: AppHandle) -> String {
     app.clipboard().read_text().unwrap_or_default()
@@ -380,7 +696,9 @@ fn info(app: AppHandle, m: M) -> Value {
         .and_then(|w| w.theme().ok())
         .is_some_and(|t| t == tauri::Theme::Dark);
     let dark = theme == "dark" || (theme == "system" && system_dark);
-    json!({ "version": app.package_info().version.to_string(), "platform": "win32", "dark": dark, "bridgePort": null, "tauri": true })
+    let port = app.state::<Ui>().bridge_port.load(Ordering::Relaxed);
+    let bridge_port = if port == 0 { Value::Null } else { port.into() };
+    json!({ "version": app.package_info().version.to_string(), "platform": "win32", "dark": dark, "bridgePort": bridge_port, "tauri": true })
 }
 
 #[tauri::command]
@@ -427,11 +745,17 @@ fn fit_height(window: WebviewWindow, px: f64) {
     }
 }
 
-/// Pause what is running, save, then exit.
+/// Stop the bridge, pause what is running, save, then exit.
 fn quit(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        let ui = app.state::<Ui>();
+        if let Some(b) = ui.bridge.lock().await.take() {
+            b.close().await;
+        }
         app.state::<Arc<Manager>>().shutdown().await;
+        #[cfg(windows)]
+        ui.awake.lock().unwrap().take();
         app.exit(0);
     });
 }
@@ -440,12 +764,23 @@ fn quit(app: &AppHandle) {
 
 pub fn run() {
     tauri::Builder::default()
+        // First: a second Volt.exe hands its command line to this one and exits.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                match desktop::url_from_argv(&argv) {
+                    Some(url) => prompt(&app, "prompt-add", json!({ "url": url })),
+                    None => show_main_window(&app),
+                }
+            });
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let handle = app.handle().clone();
+            app.manage(Ui::default());
             let home = dirs::home_dir().unwrap_or_else(std::env::temp_dir);
             let store = data_dir().join("volt-store.json");
             let manager = tauri::async_runtime::block_on(Manager::load(
@@ -456,22 +791,45 @@ pub fn run() {
             ));
             app.manage(manager);
             create_main(&handle)?;
+            if let Err(e) = create_tray(&handle) {
+                eprintln!("Could not add the tray icon: {e}");
+            }
+            tauri::async_runtime::spawn(restart_bridge(handle.clone()));
+            tauri::async_runtime::spawn(watch_clipboard(handle.clone()));
+            let argv: Vec<String> = std::env::args().collect();
+            if let Some(url) = desktop::url_from_argv(&argv) {
+                prompt(&handle, "prompt-add", json!({ "url": url }));
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Closing the main window quits (the tray, which keeps Volt running, is stage 3).
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" {
+            if window.label() != "main" {
+                return;
+            }
+            let app = window.app_handle();
+            match event {
+                // Closing the main window hides it to the tray, or quits when that's turned off.
+                tauri::WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
-                    quit(window.app_handle());
+                    if setting_bool(app, "minimizeToTray", true) && app.tray_by_id(TRAY).is_some() {
+                        let _ = window.hide();
+                    } else {
+                        quit(app);
+                    }
                 }
+                tauri::WindowEvent::Destroyed => {
+                    let ui = app.state::<Ui>();
+                    ui.prompts.lock().unwrap().ready = false;
+                    *ui.taskbar.lock().unwrap() = None;
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
             list, settings, set_settings, inspect, add, start, pause, pause_all, remove, remove_completed,
             update, rename, refresh_address, redownload, queue_state, set_queued, start_queue, stop_queue,
             open_file, open_folder, choose_folder, disk_info, video_tools, not_yet, show_progress, show_main,
-            clipboard, copy, open_external, info, update_state, win, set_title, fit_height
+            main_ready, clipboard, copy, open_external, info, update_state, win, set_title, fit_height
         ])
         .run(tauri::generate_context!())
         .expect("error while running Volt");

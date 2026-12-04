@@ -90,12 +90,24 @@ None of this is installed yet:
 - Tests: 4 more engine tests (13 in all): the concurrency limit and saved state, a pause inside a running queue, taking a download out and back in, and the scheduler's days and once-a-day rule.
 - Checked on Windows 11: three 60 MB downloads queued with 2 at once and a 6 MB/s limit; never more than 2 ran, the third started when a slot freed, the queue stopped itself at the end, and all three files were byte-identical.
 
+**Stage 3 (done):**
+- The browser bridge (`src-tauri/src/bridge.rs`, on hyper) listens on `browserPort` (6830) with 0.3's rules: an extension Origin, or no Origin plus `X-Volt-Extension: 1`; JSON bodies only; `/ping`, `/add` (one link, or several for the batch dialog) and `/video`. Changing the port in Options restarts it.
+- The tray: Open, Add URL…, Start queue, Stop all downloads, Speed limiter, Exit. Left-click opens Volt; the tooltip shows what is downloading. Closing the main window hides it to the tray, or quits when "minimize to tray" is off.
+- One Volt at a time (`tauri-plugin-single-instance`): `Volt.exe <url>`, `--add <url>` or `--add=<url>` hands the link to the running Volt and exits.
+- The clipboard watcher (every 1.5 s, when it's turned on) offers newly copied links to file types in the capture list.
+- The taskbar button shows overall progress, and Windows is kept from sleeping while anything downloads (a power request, like 0.3's `powerSaveBlocker`).
+- Dialogs for the main window (`prompt-add`, `prompt-batch`, `prompt-video`) wait in Rust until the page says it listens (`main_ready`), and in the shim until the renderer subscribes, so a link given at start-up isn't lost.
+- Tests: 3 bridge tests (0.3's bridge test, plus video, bad and oversized requests, unknown paths, a busy port and closing) and 3 unit tests (the command line, the clipboard rule, tooltip and taskbar figures).
+- Checked on Windows 11: the extension's ping and add (the File Info dialog, or a direct start with its progress window when that dialog is off), a batch, a web page refused; closing to the tray with the bridge still answering; a second `Volt.exe --add <url>` passing its link and exiting in about 120 ms; a link given at first launch; the clipboard watcher ignoring a page and offering a `.ZIP`; quitting freeing the port.
+- Not checked by eye: the tray icon and its menu, and the taskbar progress (they need a screen session). The keep-awake request needs an elevated `powercfg /requests` to see.
+- `/video` opens the video dialog, but the site's cookies are dropped until video downloads come in stage 4.
+- The single-instance lock follows the app identifier, so a dev build and an installed 0.4 build can't run at once. 0.3 (Electron) uses its own lock, so it can.
+- A debug `Volt.exe` started on its own looks for the static server `tauri dev` runs: start it with `npm run tauri dev -- -- <args>` instead.
+
 **Not yet:**
-- The bridge, tray, single instance, `Volt.exe <url>`, clipboard watcher and taskbar progress (stage 3).
 - Video (stage 4).
 - The updater, the installer and the 0.3 upgrade path (stage 5).
 - Snap layouts on the maximize button.
-- Closing the main window quits, since there's no tray yet.
 
 ## Steps
 

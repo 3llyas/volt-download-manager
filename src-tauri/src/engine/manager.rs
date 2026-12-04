@@ -296,6 +296,22 @@ impl Manager {
             .collect()
     }
 
+    /// What is downloading, for the tray and the taskbar button: (downloads, bytes a second,
+    /// total size and bytes done of those whose size is known).
+    pub fn activity(&self) -> (usize, f64, i64, i64) {
+        let items = self.items.lock().unwrap();
+        let mut a = (0, 0.0, 0, 0);
+        for (speed, size, done) in items.values().filter_map(|i| if let Item::File(d) = i { d.activity() } else { None }) {
+            a.0 += 1;
+            a.1 += speed;
+            if size > 0 {
+                a.2 += size;
+                a.3 += done;
+            }
+        }
+        a
+    }
+
     pub fn settings(&self) -> Value {
         self.shared.settings.read().unwrap().clone()
     }

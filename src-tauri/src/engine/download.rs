@@ -217,6 +217,12 @@ impl Download {
         self.lock().rec.status.clone()
     }
 
+    /// Speed (bytes a second), size and bytes done, if it is downloading.
+    pub fn activity(&self) -> Option<(f64, i64, i64)> {
+        let st = self.lock();
+        st.rec.active().then(|| (st.speed, st.rec.size, st.rec.downloaded()))
+    }
+
     /// What the window shows: the saved fields (without cookies) plus live figures.
     pub fn snapshot(&self) -> Value {
         let st = self.lock();

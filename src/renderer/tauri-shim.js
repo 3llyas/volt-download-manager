@@ -13,7 +13,31 @@
 
   const call = (cmd, args) => invoke(cmd, args).catch((e) => { throw new Error(typeof e === 'string' ? e : e?.message || String(e)); });
   const notYet = () => call('not_yet');
-  const EVENTS = ['updates', 'added', 'removed', 'settings', 'queue', 'prompt-add', 'prompt-batch', 'prompt-video', 'video-tools', 'theme', 'update'];
+  const EVENTS = ['updates', 'added', 'removed', 'settings', 'queue', 'video-tools', 'theme', 'update'];
+  const view = new URLSearchParams(location.search).get('view');
+
+  // Dialogs Volt opens in the main window (a link from the browser, the clipboard or
+  // `Volt.exe <url>`). The renderer subscribes some time after start-up, so the shim listens at
+  // once, holds what arrives until then, and tells Volt when it listens; Volt holds what comes
+  // before that.
+  const PROMPTS = ['prompt-add', 'prompt-batch', 'prompt-video'];
+  const promptHandlers = {};
+  const promptWaiting = {};
+  if (view === 'main') {
+    Promise.all(PROMPTS.map((ev) => listen(ev, (e) => {
+      const handlers = promptHandlers[ev] || [];
+      if (handlers.length) for (const cb of handlers) cb(e.payload);
+      else (promptWaiting[ev] ||= []).push(e.payload);
+    }))).then(() => call('main_ready')).catch(() => {});
+  }
+  const onPrompt = (ev, cb) => {
+    if (view !== 'main') return () => {};
+    (promptHandlers[ev] ||= []).push(cb);
+    const waiting = promptWaiting[ev] || [];
+    promptWaiting[ev] = [];
+    for (const payload of waiting) setTimeout(() => cb(payload));
+    return () => { promptHandlers[ev] = promptHandlers[ev].filter((x) => x !== cb); };
+  };
 
   window.volt = {
     list: () => call('list'),
@@ -57,6 +81,7 @@
     setTitle: (title) => { call('set_title', { title: String(title) }).catch(() => {}); },
     fitHeight: (px) => { call('fit_height', { px }).catch(() => {}); },
     on: (event, cb) => {
+      if (PROMPTS.includes(event)) return onPrompt(event, cb);
       if (!EVENTS.includes(event)) return () => {};
       let off = null;
       let gone = false;
@@ -68,7 +93,7 @@
   // ------------------------------------------------------------------ caption buttons
   // Windows 11's own glyphs (Segoe Fluent Icons; Segoe MDL2 Assets on Windows 10).
   const GLYPH = { minimize: '', maximize: '', restore: '', close: '' };
-  const progress = new URLSearchParams(location.search).get('view') === 'progress';
+  const progress = view === 'progress';
 
   function captions() {
     const box = document.createElement('div');
