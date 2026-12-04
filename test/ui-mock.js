@@ -1,6 +1,6 @@
 /* Browser-only stand-in for the Electron preload bridge, used for UI previews and screenshots. */
 (() => {
-  if (window.weft) return;
+  if (window.volt) return;
   const MB = 1024 * 1024, GB = 1024 * MB;
   const now = Date.now();
   const listeners = {};
@@ -94,7 +94,7 @@
   let UPDATE = upMode === 'off' ? { state: 'off', current: '0.2.0' }
     : upMode === 'ready' ? { state: 'ready', current: '0.2.0', version: '0.3.0', percent: 100, notes: 'Floating video button\nSign-in videos' }
     : { state: 'idle', current: '0.2.0' };
-  window.weft = {
+  window.volt = {
     list: () => ok(items), settings: () => ok(settings),
     setSettings: (p) => { Object.assign(settings, p); emit('settings', clone(settings)); return ok(settings); },
     inspect: (o) => new Promise((r) => setTimeout(() => r({ url: o.url, filename: 'Kdenlive-25.08-x64.exe', size: 132 * MB, resumable: true, type: 'application/x-msdownload', category: 'programs', dir: settings.downloadRoot + '\\Programs' }), 500)),

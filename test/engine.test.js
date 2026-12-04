@@ -52,7 +52,7 @@ async function withServer(opts, fn) {
 }
 
 async function newManager() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'weft-test-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'volt-test-'));
   const m = new DownloadManager(path.join(dir, 'store.json'));
   await m.load();
   m.setSettings({ downloadRoot: dir, useCategoryFolders: false });

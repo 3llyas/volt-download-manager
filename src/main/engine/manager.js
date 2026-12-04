@@ -24,7 +24,7 @@ const DEFAULT_SETTINGS = {
   showCompleteDialog: true,
   confirmDelete: true,
   minimizeToTray: true,
-  autoUpdate: true, // download new versions of Weft in the background
+  autoUpdate: true, // download new versions of Volt in the background
   clipboardMonitor: false,
   theme: 'system', // system | light | dark
   density: 'compact', // compact (24px rows) | comfortable (30px)

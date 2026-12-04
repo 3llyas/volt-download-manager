@@ -1,14 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 208 64" role="img" aria-label="Weft">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 424 64" role="img" aria-label="Volt Download Manager">
   <rect width="64" height="64" rx="12" fill="#4a3fd4"/>
-  <!-- three warp threads (connections) with one weft thread woven through: over, under, over -->
-  <g fill="#fff">
-    <rect x="12" y="7" width="10" height="33" rx="2"/>
-    <rect x="27" y="7" width="10" height="33" rx="2"/>
-    <rect x="42" y="7" width="10" height="33" rx="2"/>
-  </g>
-  <rect x="7" y="18" width="50" height="10" rx="2" fill="#ff7a59" stroke="#4a3fd4" stroke-width="2.5" paint-order="stroke"/>
-  <rect x="27" y="15" width="10" height="16" fill="#fff" stroke="#4a3fd4" stroke-width="2.5" paint-order="stroke"/>
-  <!-- ...and they leave as one download -->
-  <path d="M14 45h36l-18 13z" fill="#fff"/>
-  <text x="80" y="45" font-family="Segoe UI, Arial, sans-serif" font-size="38" font-weight="600" letter-spacing="-.5" fill="currentColor">Weft</text>
+  <!-- a lightning bolt striking down onto the line a download lands on -->
+  <path d="M38 5 15 35h14l-5 18 25-31H35z" fill="#ffc531"/>
+  <rect x="14" y="55" width="36" height="4" rx="2" fill="#fff"/>
+  <text x="78" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="600" letter-spacing="-.3" fill="currentColor">Volt <tspan font-weight="400">Download Manager</tspan></text>
 </svg>

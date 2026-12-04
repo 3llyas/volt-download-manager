@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Weft Download Manager",
-  "short_name": "Weft",
+  "name": "Volt Download Manager",
+  "short_name": "Volt",
   "version": "0.3.0",
-  "description": "Hands downloads to the Weft desktop app for fast, resumable, multi-connection downloading.",
+  "description": "Hands downloads to the Volt desktop app for fast, resumable, multi-connection downloading.",
   "icons": {
     "16": "icons/16.png",
     "48": "icons/48.png",
@@ -24,7 +24,7 @@
   },
   "browser_specific_settings": {
     "gecko": {
-      "id": "weft@3llyas.github.io",
+      "id": "volt@3llyas.github.io",
       "strict_min_version": "121.0"
     }
   },

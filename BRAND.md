@@ -1,39 +1,38 @@
-# Weft — brand
+# Volt Download Manager — brand
 
 ## Name and idea
 
-**Weft** is the weaving word for the thread drawn across the warp to turn many loose threads into
-one cloth. A Weft download is the same picture: the file is split into segments, each connection
-(IDM calls them threads) fetches its own band side by side, and the bands are woven back into one
-file. The progress window draws it literally: every segment sits where it lives in the file,
-filled in its connection's colour.
+**Volt Download Manager** (short: **Volt**, or **VDM**) is named in the line of Internet Download
+Manager and Mister Download Manager, so it reads at once as that kind of tool, with one word for
+what it is about: full power. Every connection is kept busy until the last byte, and the progress
+window shows it: every segment sits where it lives in the file, filled in its connection's colour.
 
 Up to 0.2.0 the app was called Strata. That name belongs to another of the author's apps, so it was
-renamed in 0.3.0. Weft copies a Strata install's downloads, settings and video helpers on first
+renamed in 0.3.0. Volt copies a Strata install's downloads, settings and video helpers on first
 start, and picks up `.strata-part` files left by unfinished downloads.
 
-- **Name:** Weft (always capitalised, never "WEFT" or "weft DM")
-- **Descriptor:** Weft Download Manager
-- **Line:** *Many threads, one file.*
+- **Name:** Volt Download Manager in titles, the About box and the installer; **Volt** in running
+  text ("Volt keeps what it has already downloaded"); **VDM** only where space is very tight.
+  Never "VOLT" or "volt".
+- **Line:** *Every connection at full power.*
 - **Voice:** plain, practical and short. Say what happened and what to do next ("Access denied
   (403) — the link may have expired"). No exclamation marks and no marketing words in the UI.
 
 ## Logo
 
-`assets/logo-mark.svg` is an indigo tile with three white warp bars (the connections) and one
-coral weft thread woven through them, over, under, over. Below them a white arrowhead points down:
-many threads, leaving as one download.
+`assets/logo-mark.svg` is an indigo tile with a Volt Yellow lightning bolt striking down onto a
+white line, the line a download lands on. It reads at 16 px as a bolt on indigo.
 
 | Asset | Use |
 |---|---|
 | `assets/logo-mark.svg` / `icon.png` | App icon, title bar, About dialog |
-| `assets/logo-wordmark.svg` | Mark + "Weft" wordmark (inherits text colour) |
+| `assets/logo-wordmark.svg` | Mark + "Volt" wordmark (inherits text colour) |
 | `assets/tray.png` | Windows/Linux tray (32 px) |
 | `assets/trayTemplate*.png` | macOS menu-bar template (black, OS tints it) |
 | `extension/icons/*` | Browser extension 16/48/128 |
 
 Rules: keep at least ¼ of the tile's width as clear space around it. Don't add gradients,
-shadows or outlines, don't recolour the bars, and use nothing smaller than 16 px.
+shadows or outlines, don't recolour the bolt, and use nothing smaller than 16 px.
 
 ## Colour
 
@@ -41,8 +40,8 @@ Colour carries meaning; the surfaces stay neutral, as in a classic Windows tool.
 
 | Token | Light | Dark | Meaning |
 |---|---|---|---|
-| Weft Indigo `--accent` | `#4A3FD4` | `#8B86FF` | Brand, selection, active progress |
-| Weft Coral (logo only) | `#FF7A59` | `#FF7A59` | The weft thread in the mark. Never used for state in the UI |
+| Volt Indigo `--accent` | `#4A3FD4` | `#8B86FF` | Brand, selection, active progress |
+| Volt Yellow (logo only) | `#FFC531` | `#FFC531` | The bolt in the mark. Never used for state in the UI (amber already means paused) |
 | Flow Green `--ok` | `#138A4C` | `#3CCB7F` | Complete, resume supported, arrowhead |
 | Amber `--warn` | `#C27400` | `#F0A030` | Stopped / paused / queued |
 | Signal Red `--danger` | `#D1242F` | `#FF6B6B` | Errors, delete |
@@ -91,7 +90,7 @@ that are easy to tell apart side by side.
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
-What Weft adds without moving anything:
+What Volt adds without moving anything:
 
 - A progress bar inside the Status cell, so you don't need to open a window to see progress.
 - Hover actions on each row (resume/stop, show in folder).

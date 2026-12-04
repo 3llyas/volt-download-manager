@@ -68,7 +68,7 @@ test("yt-dlp's progress lines and errors are read", () => {
 });
 
 test('a video download is saved and restored, and deleting it clears only its leftovers', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'weft-video-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'volt-video-'));
   const store = path.join(dir, 'store.json');
   const m = new DownloadManager(store);
   await m.load();
@@ -134,7 +134,7 @@ test('playlist videos are tagged as an album, with text kept literal', () => {
 });
 
 test('a playlist becomes numbered, queued videos in one folder, with an .m3u8 of the finished ones', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'weft-pl-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'volt-pl-'));
   const store = path.join(dir, 'store.json');
   const m = new DownloadManager(store);
   await m.load();

@@ -1,9 +1,9 @@
 'use strict';
 // A "Download video" button over any video the pointer is on (top page and embedded players).
-// Clicking it sends the page (or the embed's own address) to Weft, which reads it with yt-dlp.
+// Clicking it sends the page (or the embed's own address) to Volt, which reads it with yt-dlp.
 (() => {
-  if (window.__weftVideoButton) return;
-  window.__weftVideoButton = true;
+  if (window.__voltVideoButton) return;
+  window.__voltVideoButton = true;
 
   const MIN_W = 200, MIN_H = 110;
   let enabled = true;
@@ -15,7 +15,7 @@
   chrome.storage.onChanged.addListener((ch) => { if (ch.videoButton) { enabled = ch.videoButton.newValue !== false; if (!enabled) hide(true); } });
 
   function build() {
-    host = document.createElement('weft-video-button');
+    host = document.createElement('volt-video-button');
     host.style.cssText = 'all: initial; position: fixed; z-index: 2147483647; top: 0; left: 0; display: none;';
     const root = host.attachShadow({ mode: 'closed' });
     root.innerHTML = `<style>
@@ -30,7 +30,7 @@
       button.bad { background: #b42318; border-color: #b42318; }
       svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
       @media (prefers-reduced-motion: reduce) { button { transition: none; transform: none; } }
-    </style><button type="button" title="Download this video with Weft"><svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg><span>Download video</span></button>`;
+    </style><button type="button" title="Download this video with Volt"><svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg><span>Download video</span></button>`;
     btn = root.querySelector('button');
     label = root.querySelector('span');
     btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); send(); }, true);
@@ -104,7 +104,7 @@
     label.textContent = 'Download video';
   }
 
-  // The address to hand Weft: a preview inside a link means that link's video; otherwise this
+  // The address to hand Volt: a preview inside a link means that link's video; otherwise this
   // page (or, in an embedded player's frame, the embed's own address).
   function pageFor(v) {
     const a = v.closest('a[href]');
@@ -130,14 +130,14 @@
       clearTimeout(resetTimer);
       resetTimer = setTimeout(resetLabel, ok ? 2200 : 4000);
     };
-    setTimeout(() => finish(false, 'Weft did not answer'), 8000);
+    setTimeout(() => finish(false, 'Volt did not answer'), 8000);
     try {
       chrome.runtime.sendMessage({ type: 'video', url, title, media }, (r) => {
-        if (chrome.runtime.lastError) return finish(false, 'Reload the page to use Weft');
-        finish(!!r?.ok, r?.ok ? 'Sent to Weft' : "Weft isn't running");
+        if (chrome.runtime.lastError) return finish(false, 'Reload the page to use Volt');
+        finish(!!r?.ok, r?.ok ? 'Sent to Volt' : "Volt isn't running");
       });
     } catch {
-      finish(false, 'Reload the page to use Weft'); // the extension was updated under this page
+      finish(false, 'Reload the page to use Volt'); // the extension was updated under this page
     }
   }
 

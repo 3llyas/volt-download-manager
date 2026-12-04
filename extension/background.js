@@ -1,5 +1,5 @@
 'use strict';
-// Weft browser bridge. Talks to the desktop app on 127.0.0.1 only.
+// Volt browser bridge. Talks to the desktop app on 127.0.0.1 only.
 
 const DEFAULTS = { enabled: true, port: 6830, minSizeKB: 0 };
 let config = { ...DEFAULTS };
@@ -11,12 +11,12 @@ async function loadConfig() {
 chrome.storage.onChanged.addListener(() => loadConfig().then(ping));
 
 const base = () => `http://127.0.0.1:${config.port}`;
-// Chrome/Edge send no Origin on this extension's GETs, so Weft checks this header instead.
-const WEFT = { 'X-Weft-Extension': '1' };
+// Chrome/Edge send no Origin on this extension's GETs, so Volt checks this header instead.
+const VOLT = { 'X-Volt-Extension': '1' };
 
 async function ping() {
   try {
-    const r = await fetch(base() + '/ping', { cache: 'no-store', headers: WEFT });
+    const r = await fetch(base() + '/ping', { cache: 'no-store', headers: VOLT });
     appInfo = r.ok ? await r.json() : null;
   } catch { appInfo = null; }
   chrome.action.setBadgeText({ text: appInfo ? '' : '!' });
@@ -35,13 +35,13 @@ async function send(items) {
   const payload = await Promise.all(items.map(async (it) => ({ ...it, cookies: await cookiesFor(it.url), userAgent: navigator.userAgent })));
   const r = await fetch(base() + '/add', {
     method: 'POST',
-    headers: { ...WEFT, 'Content-Type': 'application/json' },
+    headers: { ...VOLT, 'Content-Type': 'application/json' },
     body: JSON.stringify({ items: payload }),
   });
-  if (!r.ok) throw new Error('Weft refused the request (' + r.status + ')');
+  if (!r.ok) throw new Error('Volt refused the request (' + r.status + ')');
 }
 
-// The site's cookies in full (domain, path, expiry…), for yt-dlp's cookie file. Weft uses them
+// The site's cookies in full (domain, path, expiry…), for yt-dlp's cookie file. Volt uses them
 // only if the video turns out to need a sign-in (members-only, age-restricted, private…).
 async function cookieListFor(url) {
   try {
@@ -53,17 +53,17 @@ async function cookieListFor(url) {
   } catch { return []; }
 }
 
-// A page with a video on it: Weft reads it with yt-dlp and asks which quality to save.
+// A page with a video on it: Volt reads it with yt-dlp and asks which quality to save.
 // media: the address the page's <video> plays from, if it is a plain file (a fallback for sites
 // yt-dlp doesn't know).
 async function sendVideo(url, title = '', media = '') {
   if (!/^https?:/i.test(url || '')) throw new Error('Not a web page');
   const r = await fetch(base() + '/video', {
     method: 'POST',
-    headers: { ...WEFT, 'Content-Type': 'application/json' },
+    headers: { ...VOLT, 'Content-Type': 'application/json' },
     body: JSON.stringify({ url, title, media: /^https?:/i.test(media || '') ? media : '', cookies: await cookieListFor(url) }),
   });
-  if (!r.ok) throw new Error('Weft refused the request (' + r.status + ')');
+  if (!r.ok) throw new Error('Volt refused the request (' + r.status + ')');
 }
 
 function wanted(url, filename) {
@@ -75,7 +75,7 @@ function wanted(url, filename) {
   return exts.includes(ext);
 }
 
-// Catch browser downloads, cancel them, and hand them to Weft.
+// Catch browser downloads, cancel them, and hand them to Volt.
 chrome.downloads.onCreated.addListener(async (item) => {
   if (item.state !== 'in_progress' || item.byExtensionId === chrome.runtime.id) return;
   await loadConfig();
@@ -94,22 +94,22 @@ chrome.downloads.onCreated.addListener(async (item) => {
 
 // Right-click menus
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({ id: 'weft-link', title: 'Download with Weft', contexts: ['link', 'image', 'audio'] });
-  chrome.contextMenus.create({ id: 'weft-video', title: 'Download video with Weft', contexts: ['page', 'video', 'link', 'frame'] });
-  chrome.contextMenus.create({ id: 'weft-all', title: 'Download all links with Weft', contexts: ['page'] });
+  chrome.contextMenus.create({ id: 'volt-link', title: 'Download with Volt', contexts: ['link', 'image', 'audio'] });
+  chrome.contextMenus.create({ id: 'volt-video', title: 'Download video with Volt', contexts: ['page', 'video', 'link', 'frame'] });
+  chrome.contextMenus.create({ id: 'volt-all', title: 'Download all links with Volt', contexts: ['page'] });
 });
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   await loadConfig();
   try {
-    if (info.menuItemId === 'weft-video') {
+    if (info.menuItemId === 'volt-video') {
       // a link to a video page, an embedded player's frame, or the page itself
       const url = info.linkUrl || info.frameUrl || info.pageUrl;
       await sendVideo(url, info.linkUrl || info.frameUrl ? '' : tab?.title || '');
-    } else if (info.menuItemId === 'weft-link') {
+    } else if (info.menuItemId === 'volt-link') {
       const url = info.linkUrl || info.srcUrl;
       if (url) await send([{ url, referrer: info.pageUrl || '' }]);
-    } else if (info.menuItemId === 'weft-all' && tab?.id) {
+    } else if (info.menuItemId === 'volt-all' && tab?.id) {
       const [{ result }] = await chrome.scripting.executeScript({
         target: { tabId: tab.id },
         func: () => [...new Set([...document.querySelectorAll('a[href]')].map((a) => a.href).filter((h) => /^https?:/i.test(h)))],

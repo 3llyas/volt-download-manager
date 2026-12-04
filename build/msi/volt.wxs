@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Weft MSI (per-user, no admin needed). Built natively on Linux with wixl; see build/msi/build.sh -->
+<!-- Volt MSI (per-user, no admin needed). Built natively on Linux with wixl; see build/msi/build.sh -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
-  <Product Id="*" Name="Weft" Language="1033" Version="$(var.Version)" Manufacturer="Weft"
+  <Product Id="*" Name="Volt" Language="1033" Version="$(var.Version)" Manufacturer="Volt"
            UpgradeCode="6E0B1F3C-5A2D-4C8E-9B7A-2F1D3C4B5A60">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser"
-             Description="Weft Download Manager" Comments="Fast, resumable, multi-connection downloads." />
-    <Media Id="1" Cabinet="weft.cab" EmbedCab="yes" />
-    <MajorUpgrade DowngradeErrorMessage="A newer version of Weft is already installed." />
+             Description="Volt Download Manager" Comments="Fast, resumable, multi-connection downloads." />
+    <Media Id="1" Cabinet="volt.cab" EmbedCab="yes" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Volt is already installed." />
 
-    <Icon Id="WeftIcon" SourceFile="$(var.IconFile)" />
-    <Property Id="ARPPRODUCTICON" Value="WeftIcon" />
+    <Icon Id="VoltIcon" SourceFile="$(var.IconFile)" />
+    <Property Id="ARPPRODUCTICON" Value="VoltIcon" />
     <Property Id="ARPNOMODIFY" Value="1" />
     <Property Id="ALLUSERS" Value="2" />
     <Property Id="MSIINSTALLPERUSER" Value="1" />
@@ -17,7 +17,7 @@
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="LocalAppDataFolder">
         <Directory Id="ProgramsDir" Name="Programs">
-          <Directory Id="INSTALLDIR" Name="Weft" />
+          <Directory Id="INSTALLDIR" Name="Volt" />
         </Directory>
       </Directory>
       <Directory Id="ProgramMenuFolder" />
@@ -26,26 +26,26 @@
 
     <DirectoryRef Id="ProgramMenuFolder">
       <Component Id="StartMenuShortcut" Guid="3B9E7C21-8D44-4F6A-A1E2-7C5D9B0F1A11" Win64="yes">
-        <Shortcut Id="StartMenuWeft" Name="Weft" Description="Weft Download Manager"
-                  Target="[INSTALLDIR]Weft.exe" WorkingDirectory="INSTALLDIR" Icon="WeftIcon" />
-        <RegistryValue Root="HKCU" Key="Software\Weft\Installer" Name="startmenu" Type="integer" Value="1" KeyPath="yes" />
+        <Shortcut Id="StartMenuVolt" Name="Volt" Description="Volt Download Manager"
+                  Target="[INSTALLDIR]Volt.exe" WorkingDirectory="INSTALLDIR" Icon="VoltIcon" />
+        <RegistryValue Root="HKCU" Key="Software\Volt\Installer" Name="startmenu" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </DirectoryRef>
     <DirectoryRef Id="DesktopFolder">
       <Component Id="DesktopShortcut" Guid="7A1F0D52-2C3B-4E9D-8F61-4B2A6E8C9D22" Win64="yes">
-        <Shortcut Id="DesktopWeft" Name="Weft" Description="Weft Download Manager"
-                  Target="[INSTALLDIR]Weft.exe" WorkingDirectory="INSTALLDIR" Icon="WeftIcon" />
-        <RegistryValue Root="HKCU" Key="Software\Weft\Installer" Name="desktop" Type="integer" Value="1" KeyPath="yes" />
+        <Shortcut Id="DesktopVolt" Name="Volt" Description="Volt Download Manager"
+                  Target="[INSTALLDIR]Volt.exe" WorkingDirectory="INSTALLDIR" Icon="VoltIcon" />
+        <RegistryValue Root="HKCU" Key="Software\Volt\Installer" Name="desktop" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </DirectoryRef>
     <DirectoryRef Id="INSTALLDIR">
       <Component Id="InstallDirCleanup" Guid="C4D2E8F1-6B3A-4A7C-9E15-8D0B2F6A3C33" Win64="yes">
         <RemoveFolder Id="RemoveInstallDir" On="uninstall" />
-        <RegistryValue Root="HKCU" Key="Software\Weft\Installer" Name="installdir" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
+        <RegistryValue Root="HKCU" Key="Software\Volt\Installer" Name="installdir" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
       </Component>
     </DirectoryRef>
 
-    <Feature Id="Main" Title="Weft" Level="1">
+    <Feature Id="Main" Title="Volt" Level="1">
       <ComponentGroupRef Id="AppFiles" />
       <ComponentRef Id="StartMenuShortcut" />
       <ComponentRef Id="DesktopShortcut" />

@@ -9,7 +9,7 @@ const call = async (name, ...args) => {
 
 const EVENTS = ['updates', 'added', 'removed', 'settings', 'queue', 'prompt-add', 'prompt-batch', 'prompt-video', 'video-tools', 'theme', 'update'];
 
-contextBridge.exposeInMainWorld('weft', {
+contextBridge.exposeInMainWorld('volt', {
   list: () => call('list'),
   settings: () => call('settings'),
   setSettings: (patch) => call('set-settings', patch),

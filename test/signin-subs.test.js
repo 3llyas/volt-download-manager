@@ -61,7 +61,7 @@ test('subtitle and chapter options for yt-dlp', () => {
 });
 
 test('a video that needed a sign-in keeps its cookies in a file until it is removed', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'weft-signin-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'volt-signin-'));
   const m = new DownloadManager(path.join(dir, 'store.json'));
   await m.load();
   m.setSettings({ downloadRoot: dir });

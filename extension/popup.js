@@ -4,14 +4,14 @@ chrome.runtime.sendMessage('status', (s) => {
   if (!s) return;
   $('dot').classList.toggle('ok', s.connected);
   $('dot').title = s.connected ? 'Connected' : 'Not connected';
-  $('status').textContent = s.connected ? `Connected to Weft ${s.info.version}` : 'Weft is not running (or uses another port).';
+  $('status').textContent = s.connected ? `Connected to Volt ${s.info.version}` : 'Volt is not running (or uses another port).';
   $('enabled').checked = s.config.enabled;
   $('port').value = s.config.port;
   chrome.tabs.query({ active: true, currentWindow: true }, ([tab]) => {
     $('video').disabled = !s.connected || !/^https?:/i.test(tab?.url || '');
     $('video').onclick = () => chrome.runtime.sendMessage({ type: 'video', url: tab.url, title: tab.title }, (r) => {
       if (r?.ok) window.close();
-      else $('videoNote').textContent = r?.error || 'Weft did not answer.';
+      else $('videoNote').textContent = r?.error || 'Volt did not answer.';
     });
   });
 });

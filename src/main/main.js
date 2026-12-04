@@ -29,8 +29,8 @@ const cookieJar = new CookieJar(); // site cookies sent with a video by the exte
 const progressWins = new Map(); // download id -> BrowserWindow
 
 // Dev runs can use their own data folder (and so their own single-instance lock), to test
-// alongside an installed Weft: WEFT_USER_DATA=C:\some\folder npm start
-if (!app.isPackaged && process.env.WEFT_USER_DATA) app.setPath('userData', process.env.WEFT_USER_DATA);
+// alongside an installed Volt: VOLT_USER_DATA=C:\some\folder npm start
+if (!app.isPackaged && process.env.VOLT_USER_DATA) app.setPath('userData', process.env.VOLT_USER_DATA);
 
 // ------------------------------------------------------------------ single instance + CLI
 // Hand our own argv to the first instance: the argv Electron passes to 'second-instance' has
@@ -80,7 +80,7 @@ function applyChromeTheme() {
 function createMain() {
   mainWin = new BrowserWindow({
     width: 1180, height: 720, minWidth: 820, minHeight: 480,
-    title: 'Weft', icon: path.join(ASSETS, 'icon.png'), show: false,
+    title: 'Volt Download Manager', icon: path.join(ASSETS, 'icon.png'), show: false,
     ...chrome(),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
@@ -106,7 +106,7 @@ function showProgress(id, { force = false } = {}) {
   if (existing && !existing.isDestroyed()) { existing.show(); existing.focus(); return; }
   const w = new BrowserWindow({
     width: 600, height: 560, minWidth: 500, minHeight: 180, resizable: true, maximizable: false, fullscreenable: false,
-    title: 'Weft', icon: path.join(ASSETS, 'icon.png'), show: false,
+    title: 'Volt Download Manager', icon: path.join(ASSETS, 'icon.png'), show: false,
     ...chrome(),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
@@ -140,9 +140,9 @@ function promptAdd(opts) {
 function createTray() {
   const img = nativeImage.createFromPath(path.join(ASSETS, isMac ? 'trayTemplate.png' : 'tray.png'));
   tray = new Tray(img.isEmpty() ? nativeImage.createFromPath(path.join(ASSETS, 'icon.png')).resize({ width: 16 }) : img);
-  tray.setToolTip('Weft');
+  tray.setToolTip('Volt Download Manager');
   const menu = () => Menu.buildFromTemplate([
-    { label: 'Open Weft', click: showMain },
+    { label: 'Open Volt Download Manager', click: showMain },
     { label: 'Add URL…', click: () => promptAdd({}) },
     { type: 'separator' },
     { label: 'Start queue', click: () => manager.startQueue() },
@@ -165,7 +165,7 @@ function refreshStatus() {
   const total = sized.reduce((a, d) => a + d.size, 0);
   const done = sized.reduce((a, d) => a + d.downloaded, 0);
   if (mainWin && !mainWin.isDestroyed()) mainWin.setProgressBar(active.length ? (total ? done / total : 2) : -1);
-  if (tray) tray.setToolTip(active.length ? `Weft — ${active.length} downloading · ${fmtSpeed(speed)}` : 'Weft');
+  if (tray) tray.setToolTip(active.length ? `Volt — ${active.length} downloading · ${fmtSpeed(speed)}` : 'Volt Download Manager');
   if (active.length && psbId === null) psbId = powerSaveBlocker.start('prevent-app-suspension');
   if (!active.length && psbId !== null) { powerSaveBlocker.stop(psbId); psbId = null; }
 }
@@ -286,7 +286,7 @@ function registerIpc() {
     } catch (err) {
       const jar = err.needsSignIn && cookieJar.get(cookieToken);
       if (!jar) {
-        if (err.needsSignIn) err.message += ' If you can watch it in your browser, send it from there with the Download video button so Weft can use your sign-in.';
+        if (err.needsSignIn) err.message += ' If you can watch it in your browser, send it from there with the Download video button so Volt can use your sign-in.';
         throw err;
       }
       const file = path.join(manager.cookieDir, `probe-${crypto.randomBytes(6).toString('hex')}.txt`);
@@ -352,21 +352,21 @@ async function restartBridge() {
     },
     onVideo: (opts) => promptVideo(opts),
     onBatch: (urls) => { showMain(); const send = () => mainWin.webContents.send('prompt-batch', urls); if (mainWin.webContents.isLoading()) mainWin.webContents.once('did-finish-load', send); else send(); },
-    onPing: () => ({ app: 'weft', version: app.getVersion(), extensions: manager.settings.captureExtensions }),
+    onPing: () => ({ app: 'volt', version: app.getVersion(), extensions: manager.settings.captureExtensions }),
   }).catch((err) => { console.error('Browser bridge failed:', err.message); return null; });
 }
 
 // ------------------------------------------------------------------ rename from Strata
-// Weft was called Strata up to 0.2.0, and kept its data in %APPDATA%\Strata. On the first start
+// Volt was called Strata up to 0.2.0, and kept its data in %APPDATA%\Strata. On the first start
 // after the rename, copy the download list, settings and video helpers across so nothing is lost.
 // The old folder is left alone; uninstalling Strata removes it.
 function migrateFromStrata() {
   const to = app.getPath('userData');
   const from = path.join(app.getPath('appData'), 'Strata');
   try {
-    if (fs.existsSync(path.join(to, 'weft-store.json')) || !fs.existsSync(path.join(from, 'strata-store.json'))) return;
+    if (fs.existsSync(path.join(to, 'volt-store.json')) || !fs.existsSync(path.join(from, 'strata-store.json'))) return;
     fs.mkdirSync(to, { recursive: true });
-    fs.copyFileSync(path.join(from, 'strata-store.json'), path.join(to, 'weft-store.json'));
+    fs.copyFileSync(path.join(from, 'strata-store.json'), path.join(to, 'volt-store.json'));
     for (const dir of ['tools', 'cookies']) {
       if (fs.existsSync(path.join(from, dir))) fs.cpSync(path.join(from, dir), path.join(to, dir), { recursive: true });
     }
@@ -380,9 +380,9 @@ app.whenReady().then(async () => {
   // The installer's shortcuts carry this ID; Windows ties toasts and the taskbar icon to it.
   // A dev run (electron.exe) uses its own ID so Windows doesn't cache "Electron" and the
   // Electron icon for the installed app.
-  app.setAppUserModelId(app.isPackaged ? 'app.weft.downloadmanager' : 'app.weft.downloadmanager.dev');
+  app.setAppUserModelId(app.isPackaged ? 'app.volt.downloadmanager' : 'app.volt.downloadmanager.dev');
   if (app.isPackaged) migrateFromStrata();
-  manager = new DownloadManager(path.join(app.getPath('userData'), 'weft-store.json'));
+  manager = new DownloadManager(path.join(app.getPath('userData'), 'volt-store.json'));
   videoTools = new VideoTools(path.join(app.getPath('userData'), 'tools'));
   videoTools.on('progress', (p) => broadcast('video-tools', p));
   manager.videoTools = videoTools;

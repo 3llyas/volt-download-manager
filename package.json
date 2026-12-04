@@ -1,8 +1,8 @@
 {
-  "name": "weft-download-manager",
-  "productName": "Weft",
+  "name": "volt-download-manager",
+  "productName": "Volt Download Manager",
   "version": "0.3.0",
-  "description": "Weft — a fast, segmented download manager with a familiar layout.",
+  "description": "Volt Download Manager \u2014 a fast, segmented download manager with a familiar layout.",
   "main": "src/main/main.js",
   "license": "MIT",
   "scripts": {
@@ -18,13 +18,13 @@
     "electron-builder": "^26.18.0"
   },
   "build": {
-    "appId": "app.weft.downloadmanager",
-    "productName": "Weft",
+    "appId": "app.volt.downloadmanager",
+    "productName": "Volt Download Manager",
     "publish": [
       {
         "provider": "github",
         "owner": "3llyas",
-        "repo": "weft",
+        "repo": "volt-download-manager",
         "releaseType": "release"
       }
     ],
@@ -47,7 +47,7 @@
         }
       ],
       "icon": "assets/icon.png",
-      "artifactName": "Weft-Setup-${version}.${ext}"
+      "artifactName": "Volt-Download-Manager-Setup-${version}.${ext}"
     },
     "linux": {
       "target": [
@@ -62,15 +62,16 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Weft",
+      "shortcutName": "Volt Download Manager",
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false
     },
     "asarUnpack": [
       "extension/**"
-    ]
+    ],
+    "executableName": "Volt"
   },
-  "author": "Weft",
+  "author": "Volt Download Manager",
   "dependencies": {
     "electron-updater": "^6.8.11"
   }

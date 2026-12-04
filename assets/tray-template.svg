@@ -1,16 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <!-- macOS menu-bar template: black on transparent. Same weave as the mark, gaps cut out. -->
-  <defs>
-    <mask id="aroundWeft"><rect width="64" height="64" fill="#fff"/><rect y="17" width="64" height="14" fill="#000"/></mask>
-    <mask id="aroundWarp"><rect width="64" height="64" fill="#fff"/><rect x="22" width="20" height="64" fill="#000"/></mask>
-  </defs>
-  <g fill="#000">
-    <g mask="url(#aroundWeft)">
-      <rect x="8" y="4" width="10" height="38" rx="2"/>
-      <rect x="46" y="4" width="10" height="38" rx="2"/>
-    </g>
-    <rect x="25" y="4" width="14" height="38" rx="2"/>
-    <rect x="3" y="19" width="58" height="10" rx="2" mask="url(#aroundWarp)"/>
-    <path d="M13 47h38l-19 15z"/>
-  </g>
+  <!-- macOS menu-bar template: black on transparent, same bolt and line as the mark -->
+  <path d="M40 1 11 39h18l-6 18 32-39H39z" fill="#000"/>
+  <rect x="8" y="57" width="48" height="6" rx="3" fill="#000"/>
 </svg>
