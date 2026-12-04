@@ -1,4 +1,4 @@
-# Strata Download Manager
+# Weft Download Manager
 
 A fast, segmented download manager with the classic IDM / MDM layout and a cleaner, more modern
 interaction layer. It's built with Electron, and the download engine is written in Node.
@@ -11,7 +11,7 @@ interaction layer. It's built with Electron, and the download engine is written 
   finishes early, it splits the largest remaining segment in half and takes the second half, so
   every connection stays busy until the last byte.
 - **Pause and resume**, including after a restart. Progress is kept per segment in
-  `strata-store.json`.
+  `weft-store.json`.
 - **Retries** with back-off for dropped connections, plus **Refresh download address** for expired
   links. Progress is kept when the address changes, as long as the file size matches.
 - **Servers without resume support** fall back to a single connection automatically.
@@ -21,35 +21,35 @@ interaction layer. It's built with Electron, and the download engine is written 
   times, days of the week, and exit or shut down when the queue is done.
 - **Speed limiter:** a global limit (toolbar toggle with presets) plus a per-file limit.
 - **Browser integration** through an MV3 extension (Chrome, Edge, Brave, Opera, Vivaldi). It
-  catches downloads by file type, passes cookies and the referrer, and adds "Download with Strata"
-  and "Download all links with Strata" to the right-click menu.
+  catches downloads by file type, passes cookies and the referrer, and adds "Download with Weft"
+  and "Download all links with Weft" to the right-click menu.
 - **Video downloads** from YouTube and 1,000+ other sites through
   [yt-dlp](https://github.com/yt-dlp/yt-dlp), with ffmpeg joining the separate video and audio
-  streams into one file. Strata lists each quality the page offers (up to 4K, plus audio-only M4A
+  streams into one file. Weft lists each quality the page offers (up to 4K, plus audio-only M4A
   and MP3), and the download then runs as a normal row: pause, resume, queue and speed limit.
-  On first use Strata downloads both helpers (about 100 MB) into its own folder and checks
+  On first use Weft downloads both helpers (about 100 MB) into its own folder and checks
   them before they run: yt-dlp's checksum list must carry a valid signature from yt-dlp's release
   key (pinned in `src/main/video/pgp.js`), and ffmpeg must match its release's SHA-256 list.
   Paste a video page link, use Add URL › **Get video**, or right-click a page or video in the
-  browser › **Download video with Strata**. Options › Video updates the helpers.
+  browser › **Download video with Weft**. Options › Video updates the helpers.
 - **Playlists:** send a playlist link (or a video link that is part of one, then **Get the whole
   playlist**) and pick a quality ceiling and which videos to save. They go to one folder,
   numbered in playlist order, and download through the queue. Each file is tagged with the
-  playlist as its album (track *n*/total, album artist, cover art), and Strata writes
+  playlist as its album (track *n*/total, album artist, cover art), and Weft writes
   `folder.jpg` and a `<playlist>.m3u8`, so music and video players show them as one album or list.
 - **Download video button:** hover over a video on any page and a **Download video** button appears
-  in its top-right corner (it follows fullscreen too). One click sends the page to Strata. The
+  in its top-right corner (it follows fullscreen too). One click sends the page to Weft. The
   extension popup can switch it off.
 - **Videos behind a sign-in** (members-only, age-restricted, private Instagram and so on): when a
-  video is sent from the browser, the extension passes along your cookies for that site. Strata
+  video is sent from the browser, the extension passes along your cookies for that site. Weft
   first tries without them and uses them only if the site asks for a sign-in. They are kept in
   memory for an hour, and for a download that needs them, written to a file only that download
   reads, deleted when it finishes or is removed.
 - **Subtitles and chapters:** pick a subtitle language (the site's own, or its automatic captions)
-  and Strata embeds it in the MP4/MKV, or saves it as a separate `.srt`. Chapters are always
+  and Weft embeds it in the MP4/MKV, or saves it as a separate `.srt`. Chapters are always
   embedded, so players show them as chapter marks.
 - **Updates itself** from this repo's GitHub Releases: a new version downloads in the background,
-  and Strata offers **Restart now** (or installs it the next time it quits). Help › Check for
+  and Weft offers **Restart now** (or installs it the next time it quits). Help › Check for
   updates, or switch it off in Options › General.
 - **Clipboard watching** (optional), **batch downloads** from the clipboard, and drag-and-drop links.
 - Tray icon, taskbar progress, a completion notification, and sleep blocking while downloading.
@@ -64,6 +64,13 @@ npm install
 ```bash
 npm start
 ```
+
+## Coming from Strata
+
+Weft was called Strata up to 0.2.0. Weft installs beside it rather than over it. On first start it
+copies Strata's download list, settings and video helpers from `%APPDATA%\Strata`, and unfinished
+downloads carry on from their `.strata-part` files. Then uninstall Strata, and load the browser
+extension again from Weft's `extension` folder (it now talks to Weft).
 
 ## Build an installer
 
@@ -80,46 +87,49 @@ To build the **.msi** on Linux without Wine (`sudo apt install wixl` first):
 npm run dist:msi
 ```
 
-This writes `dist/Strata-<version>-x64.msi`. It's a per-user install into
-`%LOCALAPPDATA%\Programs\Strata`, with Start Menu and desktop shortcuts and an entry in Apps &
+This writes `dist/Weft-<version>-x64.msi`. It's a per-user install into
+`%LOCALAPPDATA%\Programs\Weft`, with Start Menu and desktop shortcuts and an entry in Apps &
 features. Installing a newer version replaces the old one.
 
 ## Publish an update
 
-Installed copies check <https://github.com/3llyas/strata/releases> every six hours. To ship a new
+Installed copies check <https://github.com/3llyas/weft/releases> every six hours. To ship a new
 version:
 
-1. Raise `version` in `package.json` (for example `0.2.0` → `0.2.1`).
-2. Make a GitHub token that can write to the repo (a fine-grained token with **Contents: Read and
-   write** on `3llyas/strata`).
-3. Build and upload:
+1. Raise `version` in `package.json` (for example `0.3.0` → `0.3.1`) and commit it.
+2. Push a tag with the same number:
 
-```powershell
-$env:GH_TOKEN = "<your token>"; npm run release
+```bash
+git tag v0.3.1 && git push origin v0.3.1
 ```
 
-This builds the setup `.exe` and publishes it, with `latest.yml` and the `.blockmap`, as release
-`v<version>`. Installed copies pick it up on their next check. Keep the old releases: the
+The **Release** workflow (`.github/workflows/release.yml`) then runs on a Windows machine at
+GitHub: it runs the tests, builds the setup `.exe`, and publishes it with `latest.yml` and the
+`.blockmap` as release `v<version>`. It uses the workflow's own token, so no personal token is
+needed. Installed copies pick the release up on their next check. Keep the old releases: the
 `.blockmap` files let updates download only what changed.
+
+`npm run release` still works from your own PC if you set `GH_TOKEN` to a token with
+**Contents: Read and write** on `3llyas/weft`.
 
 To test the updater without publishing, serve a folder holding a newer build's `latest.yml`, setup
 `.exe` and `.blockmap`, then point a dev run at it:
 
 ```powershell
-$env:STRATA_UPDATE_URL = "http://127.0.0.1:8000/"; npm start
+$env:WEFT_UPDATE_URL = "http://127.0.0.1:8000/"; npm start
 ```
 
 ## Install the browser extension
 
 The extension lives in the `extension/` folder. In an installed copy it is at
-`%LOCALAPPDATA%\Programs\Strata\resources\app.asar.unpacked\extension`, and
+`%LOCALAPPDATA%\Programs\Weft\resources\app.asar.unpacked\extension`, and
 **Help › Browser integration › Open extension folder** in the app opens it.
 
 **Chrome / Edge / Brave / Opera / Vivaldi**
 
 1. Open `chrome://extensions` (Edge: `edge://extensions`) and switch on **Developer mode**.
 2. Click **Load unpacked** and choose the extension folder.
-3. Pin the Strata icon. A red **!** badge means it can't reach the app.
+3. Pin the Weft icon. A red **!** badge means it can't reach the app.
 
 **Firefox** (121 or later)
 
@@ -128,8 +138,8 @@ The extension lives in the `extension/` folder. In an installed copy it is at
 - To keep it: Firefox only installs signed add-ons for good. Zip the *contents* of the extension
   folder, upload it to addons.mozilla.org as an **unlisted** (self-distributed) add-on, and install
   the signed `.xpi` it gives back. Signing is free and automatic.
-- In `about:addons` › Strata › Permissions, make sure access to all websites is on, so the
-  extension can pass cookies to Strata.
+- In `about:addons` › Weft › Permissions, make sure access to all websites is on, so the
+  extension can pass cookies to Weft.
 
 The app listens on `127.0.0.1:6830`. You can change the port in Options › Browser and in the
 extension popup. It only accepts requests from browser-extension origins, and only as JSON, so
@@ -182,11 +192,11 @@ album tags and `.m3u8` file. Others check the cookie file format and that a sign
 is removed with its download, the subtitle list and yt-dlp's subtitle options, and the updater's
 error messages.
 
-To try a dev build next to an installed Strata, give it its own data folder (the installed app
+To try a dev build next to an installed Weft, give it its own data folder (the installed app
 holds the single-instance lock for the default one):
 
 ```powershell
-$env:STRATA_USER_DATA = "$env:TEMP\strata-dev"; npm start
+$env:WEFT_USER_DATA = "$env:TEMP\weft-dev"; npm start
 ```
 
 ## Not yet

@@ -1,11 +1,11 @@
 'use strict';
 /**
- * Strata updating itself from its GitHub Releases (electron-updater). New versions download in
- * the background; the user picks when to restart, or the update installs the next time Strata quits.
+ * Weft updating itself from its GitHub Releases (electron-updater). New versions download in
+ * the background; the user picks when to restart, or the update installs the next time Weft quits.
  *
  * Updates are on only when the build knows where its releases live: electron-builder writes
  * resources/app-update.yml from package.json's build.publish. A dev run can test against any
- * folder of releases with STRATA_UPDATE_URL=http://127.0.0.1:port/ (a generic feed).
+ * folder of releases with WEFT_UPDATE_URL=http://127.0.0.1:port/ (a generic feed).
  */
 const fs = require('fs');
 const path = require('path');
@@ -26,7 +26,7 @@ class Updater extends EventEmitter {
   get available() { return !!this.au; }
 
   init({ auto = true } = {}) {
-    const testUrl = !app.isPackaged && process.env.STRATA_UPDATE_URL;
+    const testUrl = !app.isPackaged && process.env.WEFT_UPDATE_URL;
     const configured = app.isPackaged ? fs.existsSync(path.join(process.resourcesPath, 'app-update.yml')) : !!testUrl;
     if (!configured) return this.set({ state: 'off' });
     const { autoUpdater } = require('electron-updater');
@@ -36,8 +36,8 @@ class Updater extends EventEmitter {
     autoUpdater.autoInstallOnAppQuit = true;
     if (testUrl) {
       // what app-update.yml would say in a packaged build (the download step reads it too)
-      const yml = path.join(app.getPath('temp'), 'strata-dev-app-update.yml');
-      fs.writeFileSync(yml, `provider: generic\nurl: ${JSON.stringify(testUrl)}\nupdaterCacheDirName: strata-updater-dev\n`);
+      const yml = path.join(app.getPath('temp'), 'weft-dev-app-update.yml');
+      fs.writeFileSync(yml, `provider: generic\nurl: ${JSON.stringify(testUrl)}\nupdaterCacheDirName: weft-updater-dev\n`);
       autoUpdater.forceDevUpdateConfig = true;
       autoUpdater.updateConfigPath = yml;
     }
@@ -67,7 +67,7 @@ class Updater extends EventEmitter {
     return this.state;
   }
 
-  /** Quit and run the downloaded installer silently, then start Strata again. */
+  /** Quit and run the downloaded installer silently, then start Weft again. */
   install() {
     if (this.state.state !== 'ready') throw new Error('No update is ready to install yet.');
     this.emit('installing');
@@ -92,7 +92,7 @@ function friendly(err) {
   const m = String(err?.message || err || '');
   if (/ENOTFOUND|ECONNREFUSED|ETIMEDOUT|ECONNRESET|net::ERR_/i.test(m)) return "Couldn't reach the update server. Check the connection and try again.";
   if (/404|Cannot find latest|No published versions|Unable to find latest version/i.test(m)) return 'No release has been published yet.';
-  if (/sha512 checksum mismatch/i.test(m)) return 'The downloaded update was damaged. Strata will try again later.';
+  if (/sha512 checksum mismatch/i.test(m)) return 'The downloaded update was damaged. Weft will try again later.';
   return m.split('\n')[0].slice(0, 300) || 'The update check failed.';
 }
 

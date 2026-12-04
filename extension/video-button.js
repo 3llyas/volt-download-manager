@@ -1,9 +1,9 @@
 'use strict';
 // A "Download video" button over any video the pointer is on (top page and embedded players).
-// Clicking it sends the page (or the embed's own address) to Strata, which reads it with yt-dlp.
+// Clicking it sends the page (or the embed's own address) to Weft, which reads it with yt-dlp.
 (() => {
-  if (window.__strataVideoButton) return;
-  window.__strataVideoButton = true;
+  if (window.__weftVideoButton) return;
+  window.__weftVideoButton = true;
 
   const MIN_W = 200, MIN_H = 110;
   let enabled = true;
@@ -15,7 +15,7 @@
   chrome.storage.onChanged.addListener((ch) => { if (ch.videoButton) { enabled = ch.videoButton.newValue !== false; if (!enabled) hide(true); } });
 
   function build() {
-    host = document.createElement('strata-video-button');
+    host = document.createElement('weft-video-button');
     host.style.cssText = 'all: initial; position: fixed; z-index: 2147483647; top: 0; left: 0; display: none;';
     const root = host.attachShadow({ mode: 'closed' });
     root.innerHTML = `<style>
@@ -24,13 +24,13 @@
         border: 1px solid rgba(255, 255, 255, .22); border-radius: 4px; cursor: pointer; white-space: nowrap; letter-spacing: .1px;
         box-shadow: 0 2px 8px rgba(0, 0, 0, .35); opacity: 0; transform: translateY(-3px); transition: opacity .14s ease-out, transform .14s ease-out, background-color .12s; }
       button.in { opacity: 1; transform: none; }
-      button:hover { background: #1f6feb; border-color: #1f6feb; }
+      button:hover { background: #4a3fd4; border-color: #4a3fd4; }
       button:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
       button.ok { background: #138a4c; border-color: #138a4c; }
       button.bad { background: #b42318; border-color: #b42318; }
       svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
       @media (prefers-reduced-motion: reduce) { button { transition: none; transform: none; } }
-    </style><button type="button" title="Download this video with Strata"><svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg><span>Download video</span></button>`;
+    </style><button type="button" title="Download this video with Weft"><svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg><span>Download video</span></button>`;
     btn = root.querySelector('button');
     label = root.querySelector('span');
     btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); send(); }, true);
@@ -104,7 +104,7 @@
     label.textContent = 'Download video';
   }
 
-  // The address to hand Strata: a preview inside a link means that link's video; otherwise this
+  // The address to hand Weft: a preview inside a link means that link's video; otherwise this
   // page (or, in an embedded player's frame, the embed's own address).
   function pageFor(v) {
     const a = v.closest('a[href]');
@@ -130,14 +130,14 @@
       clearTimeout(resetTimer);
       resetTimer = setTimeout(resetLabel, ok ? 2200 : 4000);
     };
-    setTimeout(() => finish(false, 'Strata did not answer'), 8000);
+    setTimeout(() => finish(false, 'Weft did not answer'), 8000);
     try {
       chrome.runtime.sendMessage({ type: 'video', url, title, media }, (r) => {
-        if (chrome.runtime.lastError) return finish(false, 'Reload the page to use Strata');
-        finish(!!r?.ok, r?.ok ? 'Sent to Strata' : "Strata isn't running");
+        if (chrome.runtime.lastError) return finish(false, 'Reload the page to use Weft');
+        finish(!!r?.ok, r?.ok ? 'Sent to Weft' : "Weft isn't running");
       });
     } catch {
-      finish(false, 'Reload the page to use Strata'); // the extension was updated under this page
+      finish(false, 'Reload the page to use Weft'); // the extension was updated under this page
     }
   }
 

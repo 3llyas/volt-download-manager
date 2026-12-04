@@ -56,7 +56,7 @@ class Download extends EventEmitter {
     this.runStart = 0;
   }
 
-  get partPath() { return path.join(this.dir, this.filename + '.strata-part'); }
+  get partPath() { return path.join(this.dir, this.filename + '.weft-part'); }
   get finalPath() { return path.join(this.dir, this.filename); }
   get downloaded() {
     if (this.status === 'completed') return this.size > 0 ? this.size : this.segments.reduce((a, s) => a + (s.pos - s.start), 0);
@@ -147,6 +147,8 @@ class Download extends EventEmitter {
       await fsp.mkdir(this.dir, { recursive: true });
       const fresh = !this.segments.length || !this.resumable;
       if (fresh) this.planSegments();
+      // A download started before the rename to Weft has a .strata-part file: carry it over.
+      if (!fresh) await fsp.rename(path.join(this.dir, this.filename + '.strata-part'), this.partPath).catch(() => {});
       const exists = await fsp.access(this.partPath).then(() => true, () => false);
       this.fd = await fsp.open(this.partPath, fresh || !exists ? 'w+' : 'r+');
       if (!exists && !fresh) this.planSegments(); // part file vanished: start over

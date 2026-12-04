@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Strata — desktop styling
+   Weft — desktop styling
    Crisp, dense, native-feeling. Hard 1px edges, small radii, colour only where
    it carries meaning (toolbar actions, file types, status, connections).
    ========================================================================== */
@@ -19,11 +19,11 @@
   --text-3: #7a7a7a;
   --hover: #e5f1fb;
   --hover-line: #cce4f7;
-  --sel: #cce8ff;
-  --sel-line: #99d1ff;
+  --sel: #dfddfb;
+  --sel-line: #b7b2f2;
   --sel-text: #000;
-  --accent: #1f6feb;
-  --accent-2: #1458c9;
+  --accent: #4a3fd4;
+  --accent-2: #3a30b0;
   --track: #e2e2e2;
   --ok: #138a4c;
   --warn: #c27400;
@@ -44,7 +44,7 @@
   --t-programs: #6d4fd6; --t-video: #d1342f; --t-images: #12915a;
 
   /* connection ramp */
-  --seg-1: #1f6feb; --seg-2: #0e9fbf; --seg-3: #12915a; --seg-4: #7b4fe0;
+  --seg-1: #4a3fd4; --seg-2: #0e9fbf; --seg-3: #12915a; --seg-4: #7b4fe0;
   --seg-5: #3d8bff; --seg-6: #13b0a0; --seg-7: #5b6cf0; --seg-8: #2fae6a;
 
   --row-h: 24px;
@@ -63,11 +63,11 @@ html[data-theme="dark"] {
   --text-3: #8d8d8d;
   --hover: #2a2d33;
   --hover-line: #3a3f47;
-  --sel: #1d3a66;
-  --sel-line: #2f5c9e;
+  --sel: #2c2868;
+  --sel-line: #4b45a6;
   --sel-text: #fff;
-  --accent: #4c8dff;
-  --accent-2: #6aa1ff;
+  --accent: #8b86ff;
+  --accent-2: #a5a1ff;
   --track: #333;
   --ok: #3ccb7f;
   --warn: #f0a030;
@@ -85,7 +85,7 @@ html[data-theme="dark"] {
   --t-general: #9ca3af; --t-compressed: #e8b13a; --t-documents: #5b9bff; --t-music: #ff6fae;
   --t-programs: #a685ff; --t-video: #ff6b6b; --t-images: #3ccb7f;
 
-  --seg-1: #4c8dff; --seg-2: #3cc6e6; --seg-3: #3ccb7f; --seg-4: #a685ff;
+  --seg-1: #8b86ff; --seg-2: #3cc6e6; --seg-3: #3ccb7f; --seg-4: #a685ff;
   --seg-5: #7fb0ff; --seg-6: #34d1b6; --seg-7: #8b98ff; --seg-8: #6fdc9f;
   color-scheme: dark;
 }
@@ -612,15 +612,15 @@ input[type="range"] { accent-color: var(--accent); width: 160px; }
 .pw-buttons .sp { flex: 1; }
 .pw-details { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding: 8px 14px 12px; background: var(--dialog); border-top: 1px solid var(--line); }
 .pw-details .cap { color: var(--text-2); font-size: 11.5px; display: flex; justify-content: space-between; }
-/* the "strata" bar: each segment drawn where it sits in the file, filled in its connection's colour */
-.strata-bar { position: relative; height: 14px; background: var(--track); border: 1px solid var(--line); overflow: hidden; flex: none; }
-.strata-bar .sg { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--dialog); }
-.strata-bar .sg:first-child { border-left: 0; }
-.strata-bar .sg > i { position: absolute; inset: 0 auto 0 0; background: var(--c, var(--accent)); transition: width .3s linear; }
-.strata-bar .sg.done > i { background: var(--ok); }
-.strata-bar .sg.idle > i { opacity: .5; }
-.strata-bar.paused .sg > i { background: var(--warn); }
-.strata-bar.error .sg > i { background: var(--danger); }
+/* the segment bar: each segment drawn where it sits in the file, filled in its connection's colour */
+.seg-bar { position: relative; height: 14px; background: var(--track); border: 1px solid var(--line); overflow: hidden; flex: none; }
+.seg-bar .sg { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--dialog); }
+.seg-bar .sg:first-child { border-left: 0; }
+.seg-bar .sg > i { position: absolute; inset: 0 auto 0 0; background: var(--c, var(--accent)); transition: width .3s linear; }
+.seg-bar .sg.done > i { background: var(--ok); }
+.seg-bar .sg.idle > i { opacity: .5; }
+.seg-bar.paused .sg > i { background: var(--warn); }
+.seg-bar.error .sg > i { background: var(--danger); }
 .conns-wrap { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); background: var(--panel); }
 table.conns { width: 100%; border-collapse: collapse; }
 .conns th { position: sticky; top: 0; text-align: left; font-weight: 400; padding: 0 6px; height: 21px; background: var(--head); border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); }

@@ -1,9 +1,9 @@
 'use strict';
 /**
  * Browser cookies for videos behind a sign-in. The extension sends the site's cookies with a
- * video; Strata keeps them in memory, and only writes them to a cookie file (Netscape format,
+ * video; Weft keeps them in memory, and only writes them to a cookie file (Netscape format,
  * which yt-dlp reads with --cookies) when the video turns out to need them. A download's file
- * lives in Strata's own data folder and is deleted when the download finishes or is removed.
+ * lives in Weft's own data folder and is deleted when the download finishes or is removed.
  */
 const fs = require('fs');
 const fsp = fs.promises;
@@ -29,7 +29,7 @@ function normalize(list) {
 
 /** The Netscape cookie file format (the one curl, wget and yt-dlp read). */
 function toNetscape(list) {
-  const lines = ['# Netscape HTTP Cookie File', '# Written by Strata for yt-dlp. Deleted when the download is done.', ''];
+  const lines = ['# Netscape HTTP Cookie File', '# Written by Weft for yt-dlp. Deleted when the download is done.', ''];
   for (const c of list) {
     const domain = c.hostOnly ? c.domain.replace(/^\./, '') : c.domain.startsWith('.') ? c.domain : '.' + c.domain;
     lines.push([(c.httpOnly ? '#HttpOnly_' : '') + domain, c.hostOnly ? 'FALSE' : 'TRUE', c.path, c.secure ? 'TRUE' : 'FALSE', String(c.expires), c.name, c.value].join('\t'));

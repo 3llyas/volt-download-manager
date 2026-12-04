@@ -1,8 +1,8 @@
 {
-  "name": "strata-download-manager",
-  "productName": "Strata",
-  "version": "0.2.0",
-  "description": "Strata — a fast, segmented download manager with a familiar layout.",
+  "name": "weft-download-manager",
+  "productName": "Weft",
+  "version": "0.3.0",
+  "description": "Weft — a fast, segmented download manager with a familiar layout.",
   "main": "src/main/main.js",
   "license": "MIT",
   "scripts": {
@@ -18,13 +18,13 @@
     "electron-builder": "^26.18.0"
   },
   "build": {
-    "appId": "app.strata.downloadmanager",
-    "productName": "Strata",
+    "appId": "app.weft.downloadmanager",
+    "productName": "Weft",
     "publish": [
       {
         "provider": "github",
         "owner": "3llyas",
-        "repo": "strata",
+        "repo": "weft",
         "releaseType": "release"
       }
     ],
@@ -47,7 +47,7 @@
         }
       ],
       "icon": "assets/icon.png",
-      "artifactName": "Strata-Setup-${version}.${ext}"
+      "artifactName": "Weft-Setup-${version}.${ext}"
     },
     "linux": {
       "target": [
@@ -62,7 +62,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Strata",
+      "shortcutName": "Weft",
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false
     },
@@ -70,7 +70,7 @@
       "extension/**"
     ]
   },
-  "author": "Strata",
+  "author": "Weft",
   "dependencies": {
     "electron-updater": "^6.8.11"
   }

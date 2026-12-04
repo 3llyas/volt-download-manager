@@ -4,10 +4,10 @@ const http = require('http');
 /**
  * Local HTTP endpoint the browser extension talks to (127.0.0.1 only).
  *
- * Web pages must not be able to push downloads into Strata, so a request is accepted only if
+ * Web pages must not be able to push downloads into Weft, so a request is accepted only if
  *  - it carries an Origin of chrome-extension:// or moz-extension:// (browsers set Origin
  *    themselves; pages cannot forge it), or
- *  - it has no Origin at all but carries the X-Strata-Extension header. An extension with host
+ *  - it has no Origin at all but carries the X-Weft-Extension header. An extension with host
  *    permissions fetches as a privileged client, so Chrome/Edge send no Origin on its GETs. A web
  *    page can't add that header without a CORS preflight, and preflights from web origins are
  *    refused here.
@@ -20,8 +20,8 @@ function startBridge({ port, onAdd, onBatch, onPing, onVideo }) {
     if (origin) return extensionOrigin(origin);
     // no Origin: only a privileged client (the extension, or a local program) sends that.
     // A preflight lists the header's name instead of sending it.
-    if (req.method === 'OPTIONS') return /(^|,)\s*x-strata-extension\s*(,|$)/i.test(req.headers['access-control-request-headers'] || '');
-    return req.headers['x-strata-extension'] === '1';
+    if (req.method === 'OPTIONS') return /(^|,)\s*x-weft-extension\s*(,|$)/i.test(req.headers['access-control-request-headers'] || '');
+    return req.headers['x-weft-extension'] === '1';
   };
 
   const server = http.createServer((req, res) => {
@@ -30,7 +30,7 @@ function startBridge({ port, onAdd, onBatch, onPing, onVideo }) {
     const cors = {
       ...(origin ? { 'Access-Control-Allow-Origin': origin } : {}),
       'Access-Control-Allow-Methods': 'GET, POST',
-      'Access-Control-Allow-Headers': 'Content-Type, X-Strata-Extension',
+      'Access-Control-Allow-Headers': 'Content-Type, X-Weft-Extension',
     };
     if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
 

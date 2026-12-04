@@ -1,8 +1,8 @@
 'use strict';
-/* Strata renderer: main window + per-download progress window (same bundle, ?view=). */
+/* Weft renderer: main window + per-download progress window (same bundle, ?view=). */
 (async () => {
   const { h, icon, typeTile, menu, modal, toast, btn, field, toggle, checkbox } = UI;
-  const api = window.strata;
+  const api = window.weft;
   const params = new URLSearchParams(location.search);
   const view = params.get('view') || 'main';
   const platform = params.get('platform') || 'win32';
@@ -26,8 +26,8 @@
   api.on('settings', (s) => { settings = s; applyTheme(); });
 
   const store = {
-    get(k, d) { try { const v = localStorage.getItem('strata.' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
-    set(k, v) { try { localStorage.setItem('strata.' + k, JSON.stringify(v)); } catch { /* private mode */ } },
+    get(k, d) { try { const v = localStorage.getItem('weft.' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
+    set(k, v) { try { localStorage.setItem('weft.' + k, JSON.stringify(v)); } catch { /* private mode */ } },
   };
 
   const safe = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message, { kind: 'error' }); } };
@@ -74,7 +74,7 @@
     const searchInput = h('input', { type: 'search', placeholder: 'Search downloads', 'aria-label': 'Search downloads', oninput: (e) => { state.search = e.target.value.trim().toLowerCase(); renderList(); } });
     const titlebar = h('header', { class: 'titlebar' },
       h('img', { class: 'app-icon', src: '../../assets/logo-mark.svg', alt: '' }),
-      h('span', { class: 'app-title' }, `Strata ${info.version}`),
+      h('span', { class: 'app-title' }, `Weft ${info.version}`),
       h('div', { class: 'drag' }),
       h('label', { class: 'search' }, icon('i-search'), searchInput, h('kbd', null, MOD + 'F')),
     );
@@ -563,7 +563,7 @@
           update.state === 'ready'
             ? { label: `Restart to update to ${update.version}`, icon: 'i-down', action: () => api.installUpdate().catch((e) => toast(e.message, { kind: 'error' })) }
             : { label: 'Check for updates…', icon: 'i-down', action: () => updateDialog() },
-          { label: 'About Strata', icon: 'i-info', action: () => aboutDialog() },
+          { label: 'About Weft', icon: 'i-info', action: () => aboutDialog() },
         ],
       };
       menu(defs[name], { anchor });
@@ -588,7 +588,7 @@
       const m = modal({
         title: video ? 'Download Video' : 'Add URL', icon: video ? 't-video' : 'i-add', width: 540,
         body: [field(video ? 'Page with the video' : 'Address', input, video
-          ? 'A YouTube, Vimeo, TikTok or other video page. Strata lists the qualities it offers.'
+          ? 'A YouTube, Vimeo, TikTok or other video page. Weft lists the qualities it offers.'
           : 'Tip: you can paste a link anywhere in the main window, or drop it on the list. Links to YouTube and other video sites open the video downloader.'), err, video ? '' : adv],
         footer: [
           video ? '' : btn('Advanced', { kind: 'ghost sm', icon: 'i-chev-down', onclick: (e) => { showAdv = !showAdv; adv.hidden = !showAdv; } }),
@@ -856,11 +856,11 @@
           title: 'Get ready for video downloads', icon: 't-video', width: 520, className: 'vs-dialog',
           body: [
             h('div', { class: 'vs-lead' }, h('b', null, 'Download videos from YouTube and 1,000+ sites'),
-              h('span', null, 'Two free helpers make it work. Strata gets them once, and saving a video is then one click away.')),
+              h('span', null, 'Two free helpers make it work. Weft gets them once, and saving a video is then one click away.')),
             h('div', { class: 'vs-items' },
               item('i-play', 'yt-dlp: finds the video', 'Reads a page and lists every quality the site offers, up to 4K, from YouTube, Vimeo and over a thousand other sites.'),
               item('i-merge', 'ffmpeg: joins picture and sound', 'Sites send their best quality as separate video and audio. ffmpeg puts them together into one file that plays anywhere.'),
-              item('i-shield', 'Free, official and checked', `Both are open source. Strata downloads them from their official releases and checks each file before it runs: yt-dlp against its developers' signing key, ffmpeg against its release checksums.${mb ? ` About ${mb} MB, once.` : ''}`)),
+              item('i-shield', 'Free, official and checked', `Both are open source. Weft downloads them from their official releases and checks each file before it runs: yt-dlp against its developers' signing key, ffmpeg against its release checksums.${mb ? ` About ${mb} MB, once.` : ''}`)),
             bar, line, err,
           ],
           footer: [h('span', { class: 'sp' }), btn('Not now', { onclick: () => m.close() }), getBtn],
@@ -894,7 +894,7 @@
       });
 
       const signInNote = (info) => (info.signedIn
-        ? h('div', { class: 'hint-note' }, icon('i-shield'), h('span', null, `This needs a sign-in, so Strata uses your browser's sign-in${typeof info.signedIn === 'string' ? ' to ' + info.signedIn : ''}. It keeps those cookies only until the download finishes.`))
+        ? h('div', { class: 'hint-note' }, icon('i-shield'), h('span', null, `This needs a sign-in, so Weft uses your browser's sign-in${typeof info.signedIn === 'string' ? ' to ' + info.signedIn : ''}. It keeps those cookies only until the download finishes.`))
         : '');
 
       function build(info) {
@@ -974,7 +974,7 @@
           h('div', { class: 'vd-head' },
             info.thumbnail ? h('img', { class: 'vd-thumb', src: info.thumbnail, alt: '' }) : h('span', { class: 'vd-thumb none' }, typeTile('video', 'lg')),
             h('div', { class: 'vd-info' }, h('b', { class: 'vd-title', title: info.title }, info.title), h('span', { class: 'vd-meta' }, meta.join(' · ')))),
-          info.live ? h('div', { class: 'hint-note' }, icon('i-info'), h('span', null, 'This is a live stream. Strata records it from now until you stop the download or the stream ends.')) : '',
+          info.live ? h('div', { class: 'hint-note' }, icon('i-info'), h('span', null, 'This is a live stream. Weft records it from now until you stop the download or the stream ends.')) : '',
           signInNote(info),
           info.playlistUrl ? h('div', { class: 'hint-note vd-plhint' }, icon('i-info'), h('span', null, 'This video is part of a playlist.'),
             h('button', { class: 'link', onclick: () => { m.close(); openVideoDialog({ url: info.playlistUrl }); } }, 'Get the whole playlist…')) : '',
@@ -1114,7 +1114,7 @@
             info.thumbnail ? h('img', { class: 'vd-thumb', src: info.thumbnail, alt: '' }) : h('span', { class: 'vd-thumb none' }, typeTile('video', 'lg')),
             h('div', { class: 'vd-info' }, h('b', { class: 'vd-title', title: info.title }, info.title), h('span', { class: 'vd-meta' }, meta.join(' · ')),
               h('span', { class: 'vd-meta' }, 'Saved to one folder as an album: players show the videos in order, under the playlist name.'))),
-          info.truncated ? h('div', { class: 'hint-note' }, icon('i-info'), h('span', null, `This playlist is long: Strata lists its first ${entries.length.toLocaleString()} videos.`)) : '',
+          info.truncated ? h('div', { class: 'hint-note' }, icon('i-info'), h('span', null, `This playlist is long: Weft lists its first ${entries.length.toLocaleString()} videos.`)) : '',
           signInNote(info),
           h('div', { class: 'field-label' }, 'Quality'),
           list,
@@ -1192,7 +1192,7 @@
       };
       const m = modal({
         title: 'Refresh download address', icon: 'i-redo', width: 540,
-        body: [h('p', null, 'If the link has expired, open the download page again in your browser, copy the fresh link and paste it here. Strata keeps what it has already downloaded.'),
+        body: [h('p', null, 'If the link has expired, open the download page again in your browser, copy the fresh link and paste it here. Weft keeps what it has already downloaded.'),
           field('Current address', h('div', { class: 'code', style: { overflowWrap: 'anywhere' } }, i.url)), field('New address', input)],
         footer: [h('span', { class: 'sp' }), btn('Cancel', { onclick: () => m.close() }), btn('Update address', { kind: 'primary', onclick: go })],
       });
@@ -1249,7 +1249,7 @@
         const addBtn = btn('Start now', { kind: 'primary', onclick: () => go(false) });
         const queueBtn = btn('Add to queue', { onclick: () => go(true) });
         body.replaceChildren(
-          h('p', null, 'Strata found these links. Untick any you don’t want.'),
+          h('p', null, 'Weft found these links. Untick any you don’t want.'),
           h('div', { class: 'batch-list' }, ...urls.map((u) => h('label', null, checkbox(true, (v) => { v ? picked.add(u) : picked.delete(u); upd(); }, ''), typeTile(guessCat(u)), h('span', { class: 'u', title: u }, u)))),
         );
         const foot = m.box.querySelector('.dialog-foot') || m.box.appendChild(h('div', { class: 'dialog-foot' }));
@@ -1293,7 +1293,7 @@
             row('Show completion window', 'Keep the progress window open with Open / Open folder when done', sw('showCompleteDialog')),
             row('Confirm before deleting', null, sw('confirmDelete')),
             row('Keep running in the tray', 'Closing the window keeps downloads going', sw('minimizeToTray')),
-            row('Keep Strata up to date', 'Download new versions in the background. They install when you restart Strata.', sw('autoUpdate')),
+            row('Keep Weft up to date', 'Download new versions in the background. They install when you restart Weft.', sw('autoUpdate')),
             row('Watch the clipboard', 'Offer to download when you copy a link to a file type listed under Browser', sw('clipboardMonitor'))],
           save: () => {
             // Folders picked with "Remember this folder for …" in the Download File Info dialog.
@@ -1314,7 +1314,7 @@
               field('Download folder', h('div', { class: 'input-row' }, dir, btn('Browse…', { icon: 'i-folder', onclick: async () => { const p = await api.chooseFolder(dir.value); if (p) { dir.value = p; draft.downloadRoot = p; } } }))),
               row('Sort into category folders', 'Compressed, Documents, Music, Programs, Video and Images each get a sub-folder', sw('useCategoryFolders')),
               rememberedFolders(),
-              h('div', { class: 'hint-note' }, icon('i-info'), h('span', null, 'Files are written to a ', h('span', { class: 'code' }, '.strata-part'), ' file while downloading and renamed when complete.'))];
+              h('div', { class: 'hint-note' }, icon('i-info'), h('span', null, 'Files are written to a ', h('span', { class: 'code' }, '.weft-part'), ' file while downloading and renamed when complete.'))];
           },
           connection: () => [h('h3', null, 'Connection'),
             row('Connections per download', 'More connections usually means more speed. Some servers limit this; 8 is a safe default.', h('div', { class: 'range-row' },
@@ -1326,8 +1326,8 @@
             row('Maximum speed', null, h('div', { class: 'input-row' }, numInput('speedLimit', 16, 10_000_000), h('span', { class: 'unit' }, 'KB/s'))),
             h('div', { class: 'hint-note' }, icon('i-info'), h('span', null, 'Right-click the Speed Limiter toolbar button for quick presets. Per-file limits are in each download’s Properties and progress window.'))],
           browser: () => [h('h3', null, 'Browser integration'),
-            field('Capture these file types', h('textarea', { class: 'input mono', rows: 3, oninput: (e) => (draft.captureExtensions = e.target.value.replace(/[,.]/g, ' ').replace(/\s+/g, ' ').trim()) }, draft.captureExtensions), 'Space-separated extensions. The extension hands these to Strata instead of the browser.'),
-            row('Local port', 'Where the extension talks to Strata (127.0.0.1 only)', numInput('browserPort', 1024, 65535)),
+            field('Capture these file types', h('textarea', { class: 'input mono', rows: 3, oninput: (e) => (draft.captureExtensions = e.target.value.replace(/[,.]/g, ' ').replace(/\s+/g, ' ').trim()) }, draft.captureExtensions), 'Space-separated extensions. The extension hands these to Weft instead of the browser.'),
+            row('Local port', 'Where the extension talks to Weft (127.0.0.1 only)', numInput('browserPort', 1024, 65535)),
             btn('How to install the extension…', { icon: 'i-plug', onclick: () => browserDialog() })],
           video: () => {
             const box = h('div', { class: 'opt-video' });
@@ -1348,7 +1348,7 @@
                 row('ffmpeg', st.ffmpeg.installed ? `Version ${String(st.ffmpeg.version || 'unknown').slice(0, 24)}${st.ffmpeg.system ? ' (your system’s)' : ''}. Joins video and audio, converts to MP3.` : st.ffmpeg.canInstall ? 'Not installed. Needed for HD qualities and MP3.' : 'Not found. Install it with your package manager for HD qualities and MP3.',
                   st.ffmpeg.canInstall ? btn(st.ffmpeg.installed ? 'Update' : 'Install', { disabled: busy, onclick: run(['ffmpeg']) }) : h('span')),
                 line,
-                h('div', { class: 'hint-note' }, icon('i-info'), h('span', null, 'Strata keeps these in its own folder. yt-dlp is checked against its developers’ signing key and ffmpeg against its release checksums before either runs.')));
+                h('div', { class: 'hint-note' }, icon('i-info'), h('span', null, 'Weft keeps these in its own folder. yt-dlp is checked against its developers’ signing key and ffmpeg against its release checksums before either runs.')));
             };
             const off = api.on('video-tools', (p) => { if (!box.isConnected) return off(); line.textContent = toolProgressText(p); });
             draw();
@@ -1384,7 +1384,7 @@
       const start = h('input', { class: 'input num', type: 'time', value: s.start, oninput: (e) => (s.start = e.target.value) });
       const stopT = h('input', { class: 'input num', type: 'time', value: s.stop, disabled: !s.useStop, oninput: (e) => (s.stop = e.target.value) });
       const whenDone = h('select', { class: 'input', onchange: (e) => (s.whenDone = e.target.value) },
-        ...[['nothing', 'Do nothing'], ['exit', 'Exit Strata'], ['shutdown', 'Shut down the computer']].map(([v, l]) => h('option', { value: v, selected: s.whenDone === v }, l)));
+        ...[['nothing', 'Do nothing'], ['exit', 'Exit Weft'], ['shutdown', 'Shut down the computer']].map(([v, l]) => h('option', { value: v, selected: s.whenDone === v }, l)));
       const m = modal({
         title: 'Scheduler', icon: 'i-alarm', width: 520,
         body: [
@@ -1405,13 +1405,13 @@
       const m = modal({
         title: 'Browser integration', icon: 'i-plug', width: 560,
         body: [
-          h('p', null, 'The Strata extension hands downloads from your browser to Strata, with the cookies and referrer the site expects, and adds “Download with Strata” to the right-click menu on links.'),
+          h('p', null, 'The Weft extension hands downloads from your browser to Weft, with the cookies and referrer the site expects, and adds “Download with Weft” to the right-click menu on links.'),
           h('ol', { style: { margin: 0, paddingLeft: '18px', display: 'flex', flexDirection: 'column', gap: '8px', color: 'var(--text-2)' } },
             h('li', null, 'Open ', h('span', { class: 'code' }, 'chrome://extensions'), ' (or edge://, brave://) and turn on ', h('b', null, 'Developer mode'), '.'),
             h('li', null, 'Click ', h('b', null, 'Load unpacked'), ' and pick the ', h('span', { class: 'code' }, 'extension'), ' folder.'),
-            h('li', null, 'Pin the Strata icon. A green dot means it can reach the app.')),
+            h('li', null, 'Pin the Weft icon. A green dot means it can reach the app.')),
           h('div', { class: info.bridgePort ? 'hint-note' : 'err-note' }, icon(info.bridgePort ? 'i-check' : 'i-alert'),
-            h('span', null, info.bridgePort ? `Strata is listening on 127.0.0.1:${info.bridgePort}.` : 'The browser bridge is not running — another app may be using its port. Change it in Options › Browser.')),
+            h('span', null, info.bridgePort ? `Weft is listening on 127.0.0.1:${info.bridgePort}.` : 'The browser bridge is not running — another app may be using its port. Change it in Options › Browser.')),
         ],
         footer: [h('span', { class: 'sp' }), btn('Open extension folder', { icon: 'i-folder', onclick: () => api.openExtensionFolder() }), btn('Done', { kind: 'primary', onclick: () => m.close() })],
       });
@@ -1426,12 +1426,12 @@
     async function aboutDialog() {
       const info = await api.info();
       const m = modal({
-        title: 'About Strata', width: 420,
+        title: 'About Weft', width: 420,
         body: h('div', { style: { textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', padding: '6px 0' } },
           h('img', { src: '../../assets/logo-mark.svg', alt: '', style: { width: '64px', height: '64px' } }),
-          h('h3', { style: { margin: '6px 0 0', font: '600 18px var(--font-display)' } }, 'Strata'),
+          h('h3', { style: { margin: '6px 0 0', font: '600 18px var(--font-display)' } }, 'Weft'),
           h('p', null, `Version ${info.version}`),
-          h('p', { style: { color: 'var(--text-3)' } }, 'Every connection, its own layer. Parallel, resumable downloads with a familiar layout.')),
+          h('p', { style: { color: 'var(--text-3)' } }, 'Many threads, one file. Parallel, resumable downloads with a familiar layout.')),
         footer: [btn('Check for updates…', { icon: 'i-down', onclick: () => { m.close(); updateDialog(); } }), h('span', { class: 'sp' }), btn('Close', { kind: 'primary', onclick: () => m.close() })],
       });
     }
@@ -1445,7 +1445,7 @@
       update = st;
       redrawUpdate?.();
       if (st.state === 'ready' && was !== 'ready' && !redrawUpdate) {
-        toast(`Strata ${st.version} is ready to install`, { kind: 'success', timeout: 30000, action: { label: 'Restart now', run: () => api.installUpdate().catch((e) => toast(e.message, { kind: 'error' })) } });
+        toast(`Weft ${st.version} is ready to install`, { kind: 'success', timeout: 30000, action: { label: 'Restart now', run: () => api.installUpdate().catch((e) => toast(e.message, { kind: 'error' })) } });
       }
     });
 
@@ -1466,19 +1466,19 @@
         checkBtn.disabled = busy;
         installBtn.hidden = st.state !== 'ready';
         line.replaceChildren(...({
-          off: [h('b', null, "This copy of Strata can't update itself."), h('span', null, ' It was built without a release address. Get new versions from wherever you got this one.')],
+          off: [h('b', null, "This copy of Weft can't update itself."), h('span', null, ' It was built without a release address. Get new versions from wherever you got this one.')],
           idle: [h('span', null, 'Checking…')],
           checking: [h('span', null, 'Checking for a new version…')],
-          none: [h('b', null, "You're up to date."), h('span', null, ` Strata ${st.current} is the newest version.`)],
-          downloading: [h('b', null, `Strata ${st.version || ''} is available.`), h('span', null, ` Downloading… ${st.percent || 0}%`)],
-          ready: [h('b', null, `Strata ${st.version} is ready.`), h('span', null, ' Restart to install it. Downloads in progress pause and pick up again after the restart.')],
+          none: [h('b', null, "You're up to date."), h('span', null, ` Weft ${st.current} is the newest version.`)],
+          downloading: [h('b', null, `Weft ${st.version || ''} is available.`), h('span', null, ` Downloading… ${st.percent || 0}%`)],
+          ready: [h('b', null, `Weft ${st.version} is ready.`), h('span', null, ' Restart to install it. Downloads in progress pause and pick up again after the restart.')],
           error: [h('b', null, "Couldn't check for updates."), h('span', null, ' ' + (st.error || ''))],
         }[st.state] || [h('span', null, st.state)]));
       };
       redrawUpdate = draw;
       const m = modal({
-        title: 'Strata updates', icon: 'i-down', width: 460,
-        body: [h('p', { class: 'up-current' }, `You have Strata ${update.current || ''}.`), line, bar, notes],
+        title: 'Weft updates', icon: 'i-down', width: 460,
+        body: [h('p', { class: 'up-current' }, `You have Weft ${update.current || ''}.`), line, bar, notes],
         footer: [checkBtn, h('span', { class: 'sp' }), btn('Close', { onclick: () => m.close() }), installBtn],
         onClose: () => { redrawUpdate = null; },
       });
@@ -1546,7 +1546,7 @@
     const kv = h('dl', { class: 'pw-kv' });
     const pbar = h('div', { class: 'pbar' }, h('i'), h('span'));
     const buttons = h('div', { class: 'pw-buttons' });
-    const strata = h('div', { class: 'strata-bar' });
+    const segBar = h('div', { class: 'seg-bar' });
     const cap = h('div', { class: 'cap' });
     const connBody = h('tbody');
 
@@ -1601,7 +1601,7 @@
       const label = (pct != null ? Math.floor(pct) + '% ' : '') + item.filename;
       title.textContent = label;
       api.setTitle(label);
-      renderStrata();
+      renderSegBar();
       if (lastStatus !== st) renderButtons();
     }
 
@@ -1617,20 +1617,20 @@
       );
     }
 
-    function renderStrata() {
+    function renderSegBar() {
       const segs = item.segments || [];
       const total = item.size > 0 ? item.size : 0;
       const live = new Set(item.connections || []);
-      strata.className = 'strata-bar' + (item.status === 'paused' || item.status === 'queued' ? ' paused' : '') + (item.status === 'error' ? ' error' : '');
+      segBar.className = 'seg-bar' + (item.status === 'paused' || item.status === 'queued' ? ' paused' : '') + (item.status === 'error' ? ' error' : '');
       cap.replaceChildren(item.kind === 'video'
         ? h('span', null, 'Download progress by stream')
         : h('span', null, 'Start positions and download progress by connections'), h('span', null, item.kind === 'video' ? `${segs.length} stream${segs.length === 1 ? '' : 's'}` : `${segs.length} segment${segs.length === 1 ? '' : 's'}`));
-      if (!total || !segs.length) strata.replaceChildren(h('div', { class: 'sg', style: { left: 0, width: '100%' } }, h('i', { style: { width: '0%' } })));
+      if (!total || !segs.length) segBar.replaceChildren(h('div', { class: 'sg', style: { left: 0, width: '100%' } }, h('i', { style: { width: '0%' } })));
       else {
-        while (strata.children.length > segs.length) strata.lastChild.remove();
+        while (segBar.children.length > segs.length) segBar.lastChild.remove();
         segs.forEach((s, k) => {
-          let el = strata.children[k];
-          if (!el) { el = h('div', { class: 'sg' }, h('i')); strata.append(el); }
+          let el = segBar.children[k];
+          if (!el) { el = h('div', { class: 'sg' }, h('i')); segBar.append(el); }
           const len = s.end - s.start + 1;
           const done = Math.max(0, Math.min(len, s.pos - s.start));
           el.style.left = (s.start / total) * 100 + '%';
@@ -1654,7 +1654,7 @@
 
     function renderDetails() {
       detailsEl.hidden = !details;
-      detailsEl.replaceChildren(cap, strata, h('div', { class: 'conns-wrap' }, h('table', { class: 'conns' },
+      detailsEl.replaceChildren(cap, segBar, h('div', { class: 'conns-wrap' }, h('table', { class: 'conns' },
         h('thead', null, h('tr', null, h('th', { style: { width: '48px' } }, 'N.'), h('th', { class: 'num' }, 'Downloaded'), h('th', { class: 'num' }, item.kind === 'video' ? 'Size' : 'Segment size'), h('th', null, 'Info'))),
         connBody)));
     }

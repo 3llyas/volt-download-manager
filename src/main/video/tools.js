@@ -1,6 +1,6 @@
 'use strict';
 /**
- * The two helpers video downloads need, kept in Strata's own folder (userData/tools):
+ * The two helpers video downloads need, kept in Weft's own folder (userData/tools):
  *  - yt-dlp, from its official GitHub release. Its SHA2-256SUMS list must carry a valid signature
  *    from yt-dlp's release key (pinned in pgp.js), and the program must match that list.
  *  - ffmpeg (Windows), BtbN's LGPL shared build, checked against its release's checksums.sha256.

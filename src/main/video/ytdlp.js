@@ -13,7 +13,7 @@ const { sanitizeFilename } = require('../engine/util');
 const { NEEDS_SIGN_IN } = require('./cookies');
 
 // yt-dlp needs a JavaScript runtime for full YouTube support. Electron is one: with
-// ELECTRON_RUN_AS_NODE it runs as plain Node, so Strata lends yt-dlp its own executable.
+// ELECTRON_RUN_AS_NODE it runs as plain Node, so Weft lends yt-dlp its own executable.
 const ENV = { ...process.env, ELECTRON_RUN_AS_NODE: '1', PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' };
 const BASE_ARGS = () => ['--js-runtimes', `node:${process.execPath}`, '--no-colors', '--encoding', 'utf-8'];
 
@@ -58,7 +58,7 @@ function cleanError(text) {
   const last = lines.pop();
   if (!last) return '';
   let msg = last.replace(/^ERROR:\s*/, '').replace(/^\[[^\]]+\]\s*/, '').replace(/^[\w-]{6,}:\s*/, '');
-  if (/Unsupported URL/i.test(msg)) msg = "Strata couldn't find a video on this page. The site may not be supported.";
+  if (/Unsupported URL/i.test(msg)) msg = "Weft couldn't find a video on this page. The site may not be supported.";
   if (/Sign in to confirm|--cookies|cookies-from-browser|login required|log ?in to|logged-in|requires? (an? )?account/i.test(msg)) msg = 'The site wants you to sign in before it shows this video.';
   if (/Private video|members-only|This video is private/i.test(msg)) msg = 'This video is private or for members only.';
   if (/Video unavailable/i.test(msg)) msg = 'This video is unavailable.';
@@ -360,7 +360,7 @@ class VideoDownload extends EventEmitter {
   snapshot() {
     const size = this.status === 'completed' ? this.size : this.totalSize;
     const downloaded = this.downloaded;
-    // show each stream as a layer of the strata bar
+    // show each stream as a band of the segment bar
     let at = 0;
     const segments = this.streams.map((s) => {
       const len = Math.max(1, s.size || s.done || 1);
@@ -398,7 +398,7 @@ class VideoDownload extends EventEmitter {
     this.filename = `${n}.${this.ext}`;
   }
 
-  async refreshAddress() { throw new Error("Videos don't need this: Strata asks the site for fresh links each time the download starts."); }
+  async refreshAddress() { throw new Error("Videos don't need this: Weft asks the site for fresh links each time the download starts."); }
 
   async start() {
     if (this.active || this.status === 'completed') return;
@@ -416,7 +416,7 @@ class VideoDownload extends EventEmitter {
       await fsp.mkdir(this.dir, { recursive: true });
       const ffmpeg = await tools.ffmpegLocation();
       const out = path.join(this.dir, this.base.replace(/%/g, '%%') + '.%(ext)s');
-      this.resultFile = path.join(os.tmpdir(), `strata-video-${this.id}.txt`);
+      this.resultFile = path.join(os.tmpdir(), `weft-video-${this.id}.txt`);
       await fsp.rm(this.resultFile, { force: true });
       const s = this.manager.settings;
       const limit = this.speedLimit || (s.speedLimitEnabled ? s.speedLimit : 0);
@@ -532,7 +532,7 @@ class VideoDownload extends EventEmitter {
       this.changed(true);
       this.emit('completed');
     } catch {
-      this.fail(new Error("yt-dlp finished, but Strata couldn't find the saved file."));
+      this.fail(new Error("yt-dlp finished, but Weft couldn't find the saved file."));
     }
   }
 

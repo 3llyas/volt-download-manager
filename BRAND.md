@@ -1,28 +1,33 @@
-# Strata — brand draft
+# Weft — brand
 
 ## Name and idea
 
-**Strata** means layers. A Strata download is cut into segments that are fetched side by side, like
-layers of rock. Each connection fills its own band of the file until the bands meet. The whole
-identity comes from that picture. The progress window draws it literally: every segment sits where
-it lives in the file, filled in its connection's colour.
+**Weft** is the weaving word for the thread drawn across the warp to turn many loose threads into
+one cloth. A Weft download is the same picture: the file is split into segments, each connection
+(IDM calls them threads) fetches its own band side by side, and the bands are woven back into one
+file. The progress window draws it literally: every segment sits where it lives in the file,
+filled in its connection's colour.
 
-- **Name:** Strata (always capitalised, never "STRATA" or "strata DM")
-- **Descriptor:** Strata Download Manager
-- **Line:** *Every connection, its own layer.*
+Up to 0.2.0 the app was called Strata. That name belongs to another of the author's apps, so it was
+renamed in 0.3.0. Weft copies a Strata install's downloads, settings and video helpers on first
+start, and picks up `.strata-part` files left by unfinished downloads.
+
+- **Name:** Weft (always capitalised, never "WEFT" or "weft DM")
+- **Descriptor:** Weft Download Manager
+- **Line:** *Many threads, one file.*
 - **Voice:** plain, practical and short. Say what happened and what to do next ("Access denied
   (403) — the link may have expired"). No exclamation marks and no marketing words in the UI.
 
 ## Logo
 
-`assets/logo-mark.svg` is a cobalt tile with three white bars that narrow downward into a
-down-arrow, finished by a green arrowhead. Read top to bottom, it shows segments narrowing into a
-single file.
+`assets/logo-mark.svg` is an indigo tile with three white warp bars (the connections) and one
+coral weft thread woven through them, over, under, over. Below them a white arrowhead points down:
+many threads, leaving as one download.
 
 | Asset | Use |
 |---|---|
 | `assets/logo-mark.svg` / `icon.png` | App icon, title bar, About dialog |
-| `assets/logo-wordmark.svg` | Mark + "Strata" wordmark (inherits text colour) |
+| `assets/logo-wordmark.svg` | Mark + "Weft" wordmark (inherits text colour) |
 | `assets/tray.png` | Windows/Linux tray (32 px) |
 | `assets/trayTemplate*.png` | macOS menu-bar template (black, OS tints it) |
 | `extension/icons/*` | Browser extension 16/48/128 |
@@ -36,7 +41,8 @@ Colour carries meaning; the surfaces stay neutral, as in a classic Windows tool.
 
 | Token | Light | Dark | Meaning |
 |---|---|---|---|
-| Strata Cobalt `--accent` | `#1F6FEB` | `#4C8DFF` | Brand, selection, active progress |
+| Weft Indigo `--accent` | `#4A3FD4` | `#8B86FF` | Brand, selection, active progress |
+| Weft Coral (logo only) | `#FF7A59` | `#FF7A59` | The weft thread in the mark. Never used for state in the UI |
 | Flow Green `--ok` | `#138A4C` | `#3CCB7F` | Complete, resume supported, arrowhead |
 | Amber `--warn` | `#C27400` | `#F0A030` | Stopped / paused / queued |
 | Signal Red `--danger` | `#D1242F` | `#FF6B6B` | Errors, delete |
@@ -52,7 +58,7 @@ Limiter (teal).
 **File types:** General grey · Compressed gold · Documents blue · Music pink · Programs violet ·
 Video red · Images green.
 
-**Connection ramp** (segments in the progress window): eight cobalt, cyan, green and violet steps
+**Connection ramp** (segments in the progress window): eight indigo, cyan, green and violet steps
 that are easy to tell apart side by side.
 
 ## Type
@@ -85,7 +91,7 @@ that are easy to tell apart side by side.
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
-What Strata adds without moving anything:
+What Weft adds without moving anything:
 
 - A progress bar inside the Status cell, so you don't need to open a window to see progress.
 - Hover actions on each row (resume/stop, show in folder).
