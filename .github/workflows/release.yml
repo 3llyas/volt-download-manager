@@ -1,31 +1,57 @@
-# Builds the Windows installer and publishes it as a GitHub release when a version tag is pushed.
-#   git tag v0.3.1 && git push origin v0.3.1
+# Builds the Windows installer and attaches it to a GitHub release.
+#
+# Start it either way:
+#   - push a version tag:         git tag v0.3.1 && git push origin v0.3.1
+#   - or create a release on GitHub (tag v0.3.1). Make it a pre-release so installed copies don't
+#     see it before the installer is attached; this workflow marks it as the latest release once
+#     the files are up.
 name: Release
 
 on:
   push:
     tags: ['v*']
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
   contents: write
 
+# A tag created along with a release can start this twice; run one at a time per tag.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
+      - name: Skip if this release already has its installer
+        id: done
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --json assets -q '.assets[].name' 2>/dev/null | grep -qx latest.yml; then
+            echo "Release $GITHUB_REF_NAME already has latest.yml; nothing to do."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/setup-node@v4
+        if: steps.done.outputs.skip != 'true'
         with:
           node-version: 22
           cache: npm
 
       - name: Install
+        if: steps.done.outputs.skip != 'true'
         run: npm ci
 
       - name: Check the tag matches package.json
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.done.outputs.skip != 'true' && startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: |
           v=$(node -p "require('./package.json').version")
@@ -34,10 +60,29 @@ jobs:
           fi
 
       - name: Test
+        if: steps.done.outputs.skip != 'true'
         run: npm test
 
+      # Publish to the repository this runs in, whatever it is called now (installed copies check
+      # the same place for updates).
+      - name: Point publishing at this repository
+        if: steps.done.outputs.skip != 'true'
+        shell: bash
+        env:
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+        run: |
+          node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));Object.assign(p.build.publish[0],{owner:process.env.OWNER,repo:process.env.REPO});fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
+          echo "Publishing to $OWNER/$REPO"
+
       - name: Build and publish
+        if: steps.done.outputs.skip != 'true'
         run: npx electron-builder --win --publish always
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          EP_GH_IGNORE_TIME: 'true'
+
+      - name: Mark as the latest release
+        if: steps.done.outputs.skip != 'true' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: gh release edit "$GITHUB_REF_NAME" --prerelease=false --latest

@@ -97,15 +97,12 @@ Installed copies check <https://github.com/3llyas/weft/releases> every six hours
 version:
 
 1. Raise `version` in `package.json` (for example `0.3.0` → `0.3.1`) and commit it.
-2. Push a tag with the same number:
-
-```bash
-git tag v0.3.1 && git push origin v0.3.1
-```
+2. Push a tag with the same number (`git tag v0.3.1 && git push origin v0.3.1`), or create the
+   release on GitHub with that tag, ticked as a **pre-release**.
 
 The **Release** workflow (`.github/workflows/release.yml`) then runs on a Windows machine at
 GitHub: it runs the tests, builds the setup `.exe`, and publishes it with `latest.yml` and the
-`.blockmap` as release `v<version>`. It uses the workflow's own token, so no personal token is
+`.blockmap` as release `v<version>`, then marks it as the latest release. It uses the workflow's own token, so no personal token is
 needed. Installed copies pick the release up on their next check. Keep the old releases: the
 `.blockmap` files let updates download only what changed.
 
