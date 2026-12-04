@@ -1,9 +1,23 @@
 # Volt Download Manager
 
 A fast, segmented download manager with the classic IDM / MDM layout and a cleaner, more modern
-interaction layer. It's built with Electron, and the download engine is written in Node.
+interaction layer. Since 0.4 it's built with [Tauri 2](https://tauri.app): the download engine,
+the browser bridge and the video downloads are written in Rust, and the interface runs in
+Windows' own WebView2. The installer is under 3 MB, down from 122 MB for the Electron build
+(0.3).
 
 ![brand](assets/logo-wordmark.svg)
+
+## Download
+
+Get the latest `Volt-Download-Manager-Setup-<version>.exe` from
+[Releases](https://github.com/3llyas/volt-download-manager/releases/latest). It installs for the
+current user (no administrator rights needed) into `%LOCALAPPDATA%\Volt Download Manager`, and
+Volt keeps itself up to date from there.
+
+The installer isn't code-signed yet, so Windows SmartScreen may warn on first install
+(**More info › Run anyway**). Updates are signed with Volt's own update key, and Volt
+refuses an update without a valid signature.
 
 ## Features
 
@@ -27,9 +41,14 @@ interaction layer. It's built with Electron, and the download engine is written 
   [yt-dlp](https://github.com/yt-dlp/yt-dlp), with ffmpeg joining the separate video and audio
   streams into one file. Volt lists each quality the page offers (up to 4K, plus audio-only M4A
   and MP3), and the download then runs as a normal row: pause, resume, queue and speed limit.
-  On first use Volt downloads both helpers (about 100 MB) into its own folder and checks
-  them before they run: yt-dlp's checksum list must carry a valid signature from yt-dlp's release
-  key (pinned in `src/main/video/pgp.js`), and ffmpeg must match its release's SHA-256 list.
+  On first use Volt downloads three helpers (about 144 MB) into its own folder and checks each one
+  before it runs:
+  - yt-dlp: its checksum list must carry a valid signature from yt-dlp's release key (pinned in
+    `src-tauri/src/video/pgp.rs`).
+  - ffmpeg: must match its release's SHA-256 list.
+  - [Deno](https://deno.com): must match its release checksum. yt-dlp needs a JavaScript runtime
+    to read YouTube's player, and runs that code in Deno's sandbox.
+
   Paste a video page link, use Add URL › **Get video**, or right-click a page or video in the
   browser › **Download video with Volt**. Options › Video updates the helpers.
 - **Playlists:** send a playlist link (or a video link that is part of one, then **Get the whole
@@ -49,21 +68,24 @@ interaction layer. It's built with Electron, and the download engine is written 
   and Volt embeds it in the MP4/MKV, or saves it as a separate `.srt`. Chapters are always
   embedded, so players show them as chapter marks.
 - **Updates itself** from this repo's GitHub Releases: a new version downloads in the background,
-  and Volt offers **Restart now** (or installs it the next time it quits). Help › Check for
-  updates, or switch it off in Options › General.
+  and Volt offers **Restart now** (or installs it the next time it quits). Downloads that were
+  running pick up again after the restart. Help › Check for updates, or switch it off in
+  Options › General.
 - **Clipboard watching** (optional), **batch downloads** from the clipboard, and drag-and-drop links.
+- One Volt at a time: `Volt.exe <url>` (or `--add <url>`) hands the link to the running Volt.
 - Tray icon, taskbar progress, a completion notification, and sleep blocking while downloading.
 - Light and dark themes, plus Compact (24 px) and Comfortable (30 px) rows.
 
-## Run it
+## Coming from Volt 0.3
 
-```bash
-npm install
-```
+0.3 (Electron) updates itself to 0.4 like any other update, or you can run the 0.4 installer over
+it. The installer removes the Electron copy first, then installs the new one. Your download list,
+settings and video helpers stay where they were (`%APPDATA%\Volt Download Manager`), and
+unfinished downloads carry on.
 
-```bash
-npm start
-```
+Chrome remembers the folder the extension was loaded from, so the installer leaves the extension
+in 0.3's folder (`%LOCALAPPDATA%\Programs\Volt\resources\app.asar.unpacked\extension`) and keeps
+it up to date there. You don't need to load it again. Uninstalling Volt removes that folder.
 
 ## Coming from Strata
 
@@ -72,55 +94,11 @@ copies Strata's download list, settings and video helpers from `%APPDATA%\Strata
 downloads carry on from their `.strata-part` files. Then uninstall Strata, and load the browser
 extension again from Volt's `extension` folder (it now talks to Volt).
 
-## Build an installer
-
-```bash
-npm run dist
-```
-
-On Windows, this builds an NSIS setup `.exe` in `dist/`. For Linux, use `npm run dist:linux`
-(AppImage).
-
-To build the **.msi** on Linux without Wine (`sudo apt install wixl` first):
-
-```bash
-npm run dist:msi
-```
-
-This writes `dist/Volt-<version>-x64.msi`. It's a per-user install into
-`%LOCALAPPDATA%\Programs\Volt Download Manager`, with Start Menu and desktop shortcuts and an entry in Apps &
-features. Installing a newer version replaces the old one.
-
-## Publish an update
-
-Installed copies check <https://github.com/3llyas/volt-download-manager/releases> every six hours. To ship a new
-version:
-
-1. Raise `version` in `package.json` (for example `0.3.0` → `0.3.1`) and commit it.
-2. Push a tag with the same number (`git tag v0.3.1 && git push origin v0.3.1`), or create the
-   release on GitHub with that tag, ticked as a **pre-release**.
-
-The **Release** workflow (`.github/workflows/release.yml`) then runs on a Windows machine at
-GitHub: it runs the tests, builds the setup `.exe`, and publishes it with `latest.yml` and the
-`.blockmap` as release `v<version>`, then marks it as the latest release. It uses the workflow's own token, so no personal token is
-needed. Installed copies pick the release up on their next check. Keep the old releases: the
-`.blockmap` files let updates download only what changed.
-
-`npm run release` still works from your own PC if you set `GH_TOKEN` to a token with
-**Contents: Read and write** on `3llyas/volt-download-manager`.
-
-To test the updater without publishing, serve a folder holding a newer build's `latest.yml`, setup
-`.exe` and `.blockmap`, then point a dev run at it:
-
-```powershell
-$env:VOLT_UPDATE_URL = "http://127.0.0.1:8000/"; npm start
-```
-
 ## Install the browser extension
 
-The extension lives in the `extension/` folder. In an installed copy it is at
-`%LOCALAPPDATA%\Programs\Volt Download Manager\resources\app.asar.unpacked\extension`, and
-**Help › Browser integration › Open extension folder** in the app opens it.
+**Help › Browser integration › Open extension folder** in the app opens the extension's folder.
+In a new install it's `%LOCALAPPDATA%\Volt Download Manager\extension`. In this repository it's
+`extension/`.
 
 **Chrome / Edge / Brave / Opera / Vivaldi**
 
@@ -157,47 +135,104 @@ ordinary web pages can't push downloads into it.
 | Del / Shift+Del | Delete (Shift always asks) |
 | Alt+T/F/D/V/H | Open a menu |
 
+## Run it from source
+
+You need Node 22, [Rust](https://rustup.rs) (stable, with the MSVC toolchain) and the WebView2
+runtime (part of Windows 11).
+
+```powershell
+npm install
+npm run tauri dev
+```
+
+A dev build keeps its data in `%APPDATA%\Volt Download Manager (Tauri dev)`, or in
+`VOLT_USER_DATA` if set, so it never touches an installed Volt's list. It can't run alongside an
+installed 0.4, since both hold the same single-instance lock.
+
+## Build an installer
+
+Release builds are signed with the updater key, so set it first (the key and its password come
+from `npx tauri signer generate`):
+
+```powershell
+$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content -Raw "$HOME\.tauri\volt-updater.key"
+$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = Get-Content -Raw "$HOME\.tauri\volt-updater.key.password"
+npm run tauri build
+```
+
+This writes the NSIS setup `.exe` and its `.sig` to `src-tauri/target/release/bundle/nsis/`.
+
+## Publish an update
+
+Installed copies check <https://github.com/3llyas/volt-download-manager/releases> every six hours.
+To ship a new version:
+
+1. Raise the version in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`
+   (for example `0.4.0` → `0.4.1`) and commit it.
+2. Push a tag with the same number (`git tag v0.4.1 && git push origin v0.4.1`), or create the
+   release on GitHub with that tag, ticked as a **pre-release**.
+
+The **Release** workflow (`.github/workflows/release.yml`) then runs on a Windows machine at
+GitHub:
+- it runs the tests and builds the signed setup `.exe`
+- it publishes it as release `v<version>` with two update feeds: `latest.json` for 0.4 and later,
+  and `latest.yml` for copies still on 0.3
+- it marks the release as the latest
+
+It needs two repository secrets, `TAURI_SIGNING_PRIVATE_KEY` and
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Keep the private key safe: installed copies only accept
+updates signed with it, and a lost key means users have to reinstall by hand.
+
+To test the updater without publishing, serve a folder holding a newer build's `latest.json` and
+setup `.exe`, then point Volt at it (the signature check still applies):
+
+```powershell
+$env:VOLT_UPDATE_URL = "http://127.0.0.1:8000/latest.json"; npm run tauri dev
+```
+
 ## Project layout
 
 ```
-src/main/engine/   download engine (no Electron dependency)
-  download.js      one download: probe, segments, dynamic splitting, retries, resume
-  manager.js       list, queue, scheduler, settings, persistence
-  limiter.js       token-bucket speed limiter
-  http.js          requests, redirects, error messages
-src/main/main.js   windows, tray, IPC, notifications, clipboard watcher
-src/main/bridge.js local endpoint for the browser extension
-src/main/video/    video pages: yt-dlp / ffmpeg install (tools.js), signature check (pgp.js), downloads (ytdlp.js)
-src/renderer/      UI (vanilla JS, no framework): main window and progress window
-extension/         MV3 browser extension
-test/              engine and bridge tests (npm test); ui-mock.js previews the UI in a browser
-BRAND.md           brand and UI guidelines
+src-tauri/src/lib.rs      windows, tray, commands and events, the clipboard watcher
+src-tauri/src/engine/     download engine: segments, dynamic splitting, retries, resume (download.rs),
+                          list, queue, scheduler, settings, store (manager.rs), speed limiter (limiter.rs)
+src-tauri/src/bridge.rs   local endpoint for the browser extension
+src-tauri/src/video/      video pages: yt-dlp, ffmpeg and Deno install (tools.rs), signature check
+                          (pgp.rs), downloads (download.rs, ytdlp.rs), browser cookies (cookies.rs)
+src-tauri/src/updater.rs  updates from GitHub Releases
+src-tauri/nsis/hooks.nsh  installer: the upgrade from 0.3
+src/renderer/             UI (vanilla JS, no framework): main window and progress window;
+                          tauri-shim.js gives it the window.volt API over Tauri
+extension/                MV3 browser extension
+scripts/                  staging the UI for Tauri, writing the update feeds
+src/main/                 the 0.3 Electron app (npm start still runs it), kept for reference
+test/, src-tauri/tests/   tests
+docs/tauri-migration.md   how 0.4 was ported from Electron, stage by stage
+BRAND.md                  brand and UI guidelines
 ```
 
 ## Tests
 
-```bash
+```powershell
+npm run test:rust
 npm test
 ```
 
-The tests run real downloads against a local HTTP server. They check byte-for-byte identical
-output, pause and resume, dropped connections, servers without range support, 404 handling, queue
-concurrency and persistence, and that the bridge refuses web-page origins. The video tests check
-yt-dlp's signature against a saved release, the quality list built from real YouTube format data,
-progress parsing, that a video row is saved, restored and cleaned up, and the playlist listing,
-album tags and `.m3u8` file. Others check the cookie file format and that a sign-in's cookie file
-is removed with its download, the subtitle list and yt-dlp's subtitle options, and the updater's
-error messages.
+The Rust tests run real downloads against a local HTTP server. They check:
+- byte-for-byte identical output, pause and resume, dropped connections, servers without range
+  support and 404 handling
+- queue concurrency, the scheduler and persistence, including store entries from other versions
+- that the bridge refuses web-page origins and bad requests
+- video pages: yt-dlp's signature against a saved release, the quality list built from real
+  YouTube format data, progress parsing, playlists, album tags and the `.m3u8`, the cookie file
+  and subtitle options
+- the updater's error messages
 
-To try a dev build next to an installed Volt, give it its own data folder (the installed app
-holds the single-instance lock for the default one):
-
-```powershell
-$env:VOLT_USER_DATA = "$env:TEMP\volt-dev"; npm start
-```
+`npm test` runs the 0.3 (Node) engine's tests and the update feed script's.
 
 ## Not yet
 
 These aren't built yet: torrents, whole-channel downloads, proxy settings, code signing (so
-SmartScreen warns on first install), a checksum check, and a signed Firefox `.xpi` (the extension loads in Firefox, but a
-permanent install needs it signed through addons.mozilla.org).
+SmartScreen warns on first install), a checksum check, snap layouts on the maximize button, Linux
+and `.msi` builds (0.3 had them), and a signed Firefox `.xpi` (the extension loads in Firefox, but
+a permanent install needs it signed through addons.mozilla.org).

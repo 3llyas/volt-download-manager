@@ -3,11 +3,12 @@
 //! Stages 1 to 4 of the migration (docs/tauri-migration.md): the main and progress windows,
 //! regular downloads, the main queue and its scheduler, the browser bridge, the tray, a single
 //! instance (`Volt.exe <url>`), the clipboard watcher, taskbar progress and video pages
-//! (yt-dlp). The updater and the installer upgrade path come in stage 5.
+//! (yt-dlp), and in stage 5 the updater and the browser extension's folder.
 
 pub mod bridge;
 pub mod desktop;
 pub mod engine;
+pub mod updater;
 pub mod video;
 
 use bridge::{Bridge, BridgeAdd, BridgeHandler, BridgeVideo};
@@ -28,12 +29,11 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
+use updater::Updater;
 use video::cookies::CookieJar;
 use video::tools::VideoTools;
 
 type Res<T> = Result<T, String>;
-
-const NOT_YET: &str = "This isn't in this preview of the Tauri build yet. Use Volt 0.3 for it.";
 
 /// Where Volt keeps its data. Release builds use the same folder as the Electron build, so the
 /// download list and settings carry over. Debug builds never touch it: they use
@@ -50,6 +50,43 @@ fn data_dir() -> PathBuf {
     } else {
         base.join("Volt Download Manager")
     }
+}
+
+/// Volt was called Strata up to 0.2.0 and kept its data in %APPDATA%\Strata. On the first start
+/// without a Volt store, copy Strata's download list, settings and video helpers across (as 0.3
+/// does). The old folder is left alone; uninstalling Strata removes it.
+fn migrate_from_strata(to: &std::path::Path) {
+    let Some(from) = dirs::data_dir().map(|d| d.join("Strata")) else { return };
+    if to.join("volt-store.json").exists() || !from.join("strata-store.json").is_file() {
+        return;
+    }
+    let copy = || -> std::io::Result<()> {
+        std::fs::create_dir_all(to)?;
+        std::fs::copy(from.join("strata-store.json"), to.join("volt-store.json"))?;
+        for dir in ["tools", "cookies"] {
+            if from.join(dir).is_dir() {
+                copy_dir(&from.join(dir), &to.join(dir))?;
+            }
+        }
+        Ok(())
+    };
+    if let Err(e) = copy() {
+        eprintln!("Could not copy data from Strata: {e}");
+    }
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
 }
 
 const TRAY: &str = "volt";
@@ -494,6 +531,9 @@ fn settings(m: M) -> Value {
 #[tauri::command]
 fn set_settings(app: AppHandle, m: M, patch: Value) -> Value {
     let s = m.set_settings(&patch);
+    if let Some(on) = patch.get("autoUpdate").and_then(Value::as_bool) {
+        app.state::<Arc<Updater>>().set_auto(&app, on);
+    }
     if patch.get("browserPort").is_some() {
         tauri::async_runtime::spawn(restart_bridge(app));
     }
@@ -768,11 +808,6 @@ async fn video_add_playlist(app: AppHandle, m: M<'_>, opts: Value) -> Res<Vec<Va
 }
 
 #[tauri::command]
-fn not_yet() -> Res<()> {
-    Err(NOT_YET.into())
-}
-
-#[tauri::command]
 async fn show_progress(app: AppHandle, id: String) {
     show_progress_window(&app, &id, true)
 }
@@ -828,8 +863,72 @@ fn info(app: AppHandle, m: M) -> Value {
 }
 
 #[tauri::command]
-fn update_state() -> Value {
-    json!({ "state": "off" })
+fn update_state(u: tauri::State<Arc<Updater>>) -> Value {
+    u.state()
+}
+
+#[tauri::command]
+async fn update_check(app: AppHandle, u: tauri::State<'_, Arc<Updater>>) -> Res<Value> {
+    Ok(u.inner().clone().check(&app).await)
+}
+
+/// Pause and save everything, then run the downloaded installer, which starts Volt again; the
+/// downloads that were running carry on after the restart.
+#[tauri::command]
+async fn update_install(app: AppHandle, u: tauri::State<'_, Arc<Updater>>) -> Res<()> {
+    if !u.is_ready() {
+        return Err("No update is ready to install yet.".into());
+    }
+    let running = wind_down(&app).await;
+    let _ = std::fs::write(resume_file(), serde_json::to_vec(&running).unwrap_or_default());
+    app.remove_tray_by_id(TRAY);
+    if let Err(e) = u.install(&app, true) {
+        // the installer didn't start: carry on as before
+        let _ = std::fs::remove_file(resume_file());
+        tauri::async_runtime::spawn(restart_bridge(app.clone()));
+        let _ = create_tray(&app);
+        let _ = app.state::<Arc<Manager>>().start(&running);
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Downloads to start again once an update has restarted Volt.
+fn resume_file() -> PathBuf {
+    data_dir().join("resume-after-update.json")
+}
+
+fn resume_after_update(m: &Manager) {
+    let file = resume_file();
+    let Ok(text) = std::fs::read(&file) else { return };
+    let _ = std::fs::remove_file(&file);
+    let ids: Vec<String> = serde_json::from_slice(&text).unwrap_or_default();
+    for id in ids {
+        let _ = m.start(&[id]);
+    }
+}
+
+/// The browser extension's folder, for "Load unpacked". After an upgrade from 0.3 the installer
+/// keeps the extension where 0.3 had it, since Chrome remembers that path, and names that 0.3
+/// folder in legacy-extension.txt (src-tauri/nsis/hooks.nsh).
+fn extension_dir(app: &AppHandle) -> PathBuf {
+    if cfg!(debug_assertions) {
+        return PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("extension");
+    }
+    let res = app.path().resource_dir().unwrap_or_default();
+    if let Ok(old) = std::fs::read_to_string(res.join("legacy-extension.txt")) {
+        let kept = PathBuf::from(old.trim()).join("resources").join("app.asar.unpacked").join("extension");
+        if kept.join("manifest.json").is_file() {
+            return kept;
+        }
+    }
+    res.join("extension")
+}
+
+#[tauri::command]
+fn open_extension_folder(app: AppHandle) -> Res<()> {
+    let dir = extension_dir(&app);
+    app.opener().open_path(dir.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -871,17 +970,31 @@ fn fit_height(window: WebviewWindow, px: f64) {
     }
 }
 
-/// Stop the bridge, pause what is running, save, then exit.
+/// Stop the bridge, pause what is running and save. Returns the downloads that were running.
+async fn wind_down(app: &AppHandle) -> Vec<String> {
+    let ui = app.state::<Ui>();
+    if let Some(b) = ui.bridge.lock().await.take() {
+        b.close().await;
+    }
+    let m = app.state::<Arc<Manager>>();
+    let running = m.active_ids();
+    m.shutdown().await;
+    #[cfg(windows)]
+    ui.awake.lock().unwrap().take();
+    running
+}
+
+/// Wind down, then exit; an update that has downloaded installs now (as in 0.3), without
+/// starting Volt again.
 fn quit(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let ui = app.state::<Ui>();
-        if let Some(b) = ui.bridge.lock().await.take() {
-            b.close().await;
+        wind_down(&app).await;
+        let u = app.state::<Arc<Updater>>();
+        if u.is_ready() {
+            app.remove_tray_by_id(TRAY);
+            let _ = u.install(&app, false);
         }
-        app.state::<Arc<Manager>>().shutdown().await;
-        #[cfg(windows)]
-        ui.awake.lock().unwrap().take();
         app.exit(0);
     });
 }
@@ -904,10 +1017,14 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let handle = app.handle().clone();
             app.manage(Ui::default());
             let home = dirs::home_dir().unwrap_or_else(std::env::temp_dir);
+            if !cfg!(debug_assertions) {
+                migrate_from_strata(&data_dir());
+            }
             let store = data_dir().join("volt-store.json");
             let manager = tauri::async_runtime::block_on(Manager::load(
                 store,
@@ -916,6 +1033,11 @@ pub fn run() {
                 RetryPolicy::default(),
             ));
             let tools_dir = manager.tools().dir;
+            let resume = manager.clone();
+            tauri::async_runtime::spawn(async move { resume_after_update(&resume) });
+            let updater = Updater::new(&handle);
+            updater.set_auto(&handle, manager.settings()["autoUpdate"].as_bool() != Some(false));
+            app.manage(updater);
             app.manage(manager);
             let progress_app = handle.clone();
             app.manage(Arc::new(VideoTools::new(tools_dir, move |p| {
@@ -960,8 +1082,8 @@ pub fn run() {
             list, settings, set_settings, inspect, add, start, pause, pause_all, remove, remove_completed,
             update, rename, refresh_address, redownload, queue_state, set_queued, start_queue, stop_queue,
             open_file, open_folder, choose_folder, disk_info, video_tools, video_install, video_info, video_add,
-            video_add_playlist, not_yet, show_progress, show_main,
-            main_ready, clipboard, copy, open_external, info, update_state, win, set_title, fit_height
+            video_add_playlist, show_progress, show_main, main_ready, clipboard, copy, open_external,
+            open_extension_folder, info, update_state, update_check, update_install, win, set_title, fit_height
         ])
         .run(tauri::generate_context!())
         .expect("error while running Volt");

@@ -12,7 +12,6 @@
   const current = T.window.getCurrentWindow();
 
   const call = (cmd, args) => invoke(cmd, args).catch((e) => { throw new Error(typeof e === 'string' ? e : e?.message || String(e)); });
-  const notYet = () => call('not_yet');
   const EVENTS = ['updates', 'added', 'removed', 'settings', 'queue', 'video-tools', 'theme', 'update'];
   const view = new URLSearchParams(location.search).get('view');
 
@@ -72,11 +71,11 @@
     clipboard: () => call('clipboard'),
     copy: (text) => call('copy', { text: String(text) }),
     openExternal: (url) => call('open_external', { url }),
-    openExtensionFolder: notYet,
+    openExtensionFolder: () => call('open_extension_folder'),
     info: () => call('info'),
     updateState: () => call('update_state'),
-    checkUpdate: notYet,
-    installUpdate: notYet,
+    checkUpdate: () => call('update_check'),
+    installUpdate: () => call('update_install'),
     win: (action) => { call('win', { action }).catch(() => {}); },
     setTitle: (title) => { call('set_title', { title: String(title) }).catch(() => {}); },
     fitHeight: (px) => { call('fit_height', { px }).catch(() => {}); },

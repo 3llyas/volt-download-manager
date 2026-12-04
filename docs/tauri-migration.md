@@ -119,9 +119,40 @@ None of this is installed yet:
 - Checked on Windows 11: `/video` with cookies opened the setup dialog (yt-dlp, Deno, ffmpeg, about 144 MB); all three installed and passed their checks; the video dialog then opened by itself and read the page (thumbnail, chapters, choices). Downloaded a 240p video (merged H.264 + AAC with cover, tags and 3 chapters, per ffprobe); a 360p 4K short film under a 400 KB/s global limit, paused, resumed, switched to a 1500 KB/s per-file limit (about 1493 KB/s) and completed intact; 2 playlist entries as MP3 through the queue (numbered, `.m3u8`, `folder.jpg`, album and track tags). Errors for a page with no video and an unavailable one read as in 0.3. Deleting a running video left no files and no yt-dlp process.
 - Not checked: the sign-in retry with real cookies (it needs a video that requires signing in).
 
+**Stage 5 (done, `0.4.0`):**
+- The updater (`src-tauri/src/updater.rs`, on `tauri-plugin-updater`) gives the renderer 0.3's states and timing: a check 20 s after start and every 6 hours while "Keep Volt up to date" is on, a background download, then **Restart now** or an install when Volt quits. An update only runs if it carries a valid signature from Volt's updater key; the public half is in `tauri.conf.json`, and the private key and its password live outside the repo (`%USERPROFILE%\.tauri\volt-updater.key*`) and as the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. The installer runs quietly (`/S`).
+- New over 0.3: downloads that were running when you click Restart now pick up again after the restart (`resume-after-update.json` in the data folder).
+- `VOLT_UPDATE_URL` points the check at another `latest.json`. Release builds only accept HTTPS feeds; a test build can allow plain HTTP with `--config '{"plugins":{"updater":{"dangerousInsecureTransportProtocol":true}}}'`.
+- The installer is Tauri's NSIS (per user, `%LOCALAPPDATA%\Volt Download Manager`, 2.8 MB). It bundles the browser extension (`extension\`), so **Open extension folder** works again.
+- Upgrading from 0.3 (`src-tauri/nsis/hooks.nsh`):
+  - Before installing, the hook finds 0.3 by electron-builder's key for `app.volt.downloadmanager` (`HKCU\Software\fd1e4d3d-5ac7-53a9-a163-cb45ccc60497`, `InstallLocation`). It runs 0.3's own uninstaller silently and in place (`_?=`), which keeps the data folder.
+  - 0.3 installed into `%LOCALAPPDATA%\Programs\Volt` (not `…\Volt Download Manager`, as the 0.3 README said).
+  - Chrome loads the extension unpacked from 0.3's folder and remembers that path, so the hook keeps `<0.3 folder>\resources\app.asar.unpacked\extension`. It refreshes that folder on every install and update, and names it in `legacy-extension.txt`; Open extension folder opens it. Uninstalling Volt removes it.
+  - 0.3's electron-updater starts the installer with `--updated /S --force-run`. With `--force-run` the hook starts Volt after installing, as 0.3's installer did.
+  - 0.3 falls back to a full download when a release has no `.blockmap`. It checks no code signature, since 0.3 has no `publisherName`.
+- Each release carries two feeds (`scripts/release-feeds.js`): `latest.json` (0.4+: URL and minisign signature) and `latest.yml` (0.3: sha512 and size). The installer keeps 0.3's file name, `Volt-Download-Manager-Setup-<version>.exe`.
+- The release workflow builds with Tauri on `windows-latest`:
+  - checks that the tag matches `tauri.conf.json`, `Cargo.toml` and `package.json`
+  - runs the Node and Rust tests
+  - builds and signs, writes the feeds and uploads them
+  - then marks the release as the latest
+- Ported as well: copying Strata's data on first start (`migrate_from_strata`, release builds only).
+- Tests: the updater's error messages (a unit test) and the feed script (`test/release-feeds.test.js`, which checks the exact `latest.yml` fields electron-builder wrote for 0.3.0).
+- Checked on Windows 11 with the v0.3.0 installer from GitHub:
+  - 0.3 installed with a list carried over from Strata, plus a finished and a paused 60 MB download.
+  - 0.3's own updater, pointed at a local feed, found 0.4.0, fell back to a full download (no `.blockmap`), verified it and showed "ready". **Restart and update** removed 0.3 (files, uninstall entry, registry key), kept only its extension folder (identical to 0.4's copy), installed 0.4.0 and started it.
+  - The shortcuts point to the new `Volt.exe`.
+  - 0.4 showed the whole list. The paused download resumed and finished byte-identical.
+  - 0.4 to 0.4, with two throwaway builds allowing an HTTP feed (0.4.0 and 0.4.1):
+    - 0.4.0 found 0.4.1, downloaded it and checked its signature while a download was running.
+    - **Restart and update** paused and saved, installed quietly and started 0.4.1. The download carried on by itself and finished byte-identical.
+  - Reinstalling put back extension files changed in 0.3's folder.
+  - Uninstalling removed the install, 0.3's extension folder, the uninstall entry and the shortcuts, and kept `%APPDATA%\Volt Download Manager`.
+- Not checked: an update over HTTPS from GitHub itself; that comes with the first release after 0.4.0. 0.3's leftover Chromium caches (`Cache`, `GPUCache` and so on) stay in the data folder.
+
 **Not yet:**
-- The updater, the installer and the 0.3 upgrade path (stage 5).
 - Snap layouts on the maximize button.
+- Linux and `.msi` builds (0.3 had them).
 
 ## Steps
 
@@ -129,5 +160,5 @@ None of this is installed yet:
 2. Add `src/renderer/tauri-shim.js` (the `window.volt` API over `invoke`/`listen`). Main window, custom caption buttons in the Win32 style (BRAND.md), theme.
 3. Engine (A or B), the bridge on 6830, the progress window, tray, toasts, taskbar progress, single instance + `Volt.exe <url>`.
 4. Video: the yt-dlp runtime, cookies, tools install.
-5. Updater, NSIS bundle, upgrade path from 0.3.x, release workflow.
+5. Updater, NSIS bundle, upgrade path from 0.3.x, release workflow (done).
 6. Check on Windows 11 against the same list as 0.3.0 (HANDOFF.md › Checked on Windows 11).

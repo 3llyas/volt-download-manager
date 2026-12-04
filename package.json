@@ -1,7 +1,7 @@
 {
   "name": "volt-download-manager",
   "productName": "Volt Download Manager",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Volt Download Manager — a fast, segmented download manager with a familiar layout.",
   "main": "src/main/main.js",
   "license": "MIT",

@@ -1,10 +1,15 @@
-# Builds the Windows installer and attaches it to a GitHub release.
+# Builds the Windows installer (Tauri) and attaches it to a GitHub release, with the update feeds
+# for both kinds of installed copies: latest.json (0.4 and later) and latest.yml (0.3, Electron).
 #
 # Start it either way:
-#   - push a version tag:         git tag v0.3.1 && git push origin v0.3.1
-#   - or create a release on GitHub (tag v0.3.1). Make it a pre-release so installed copies don't
+#   - push a version tag:         git tag v0.4.1 && git push origin v0.4.1
+#   - or create a release on GitHub (tag v0.4.1). Make it a pre-release so installed copies don't
 #     see it before the installer is attached; this workflow marks it as the latest release once
 #     the files are up.
+#
+# Needs two repository secrets: TAURI_SIGNING_PRIVATE_KEY (the updater key, from
+# `tauri signer generate`) and TAURI_SIGNING_PRIVATE_KEY_PASSWORD. Installed copies only run an
+# update signed with it.
 name: Release
 
 on:
@@ -35,9 +40,19 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: |
-          if gh release view "$GITHUB_REF_NAME" --json assets -q '.assets[].name' 2>/dev/null | grep -qx latest.yml; then
-            echo "Release $GITHUB_REF_NAME already has latest.yml; nothing to do."
+          if gh release view "$GITHUB_REF_NAME" --json assets -q '.assets[].name' 2>/dev/null | grep -qx latest.json; then
+            echo "Release $GITHUB_REF_NAME already has latest.json; nothing to do."
             echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check the signing key is set
+        if: steps.done.outputs.skip != 'true'
+        shell: bash
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::Add the TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD repository secrets."; exit 1
           fi
 
       - uses: actions/setup-node@v4
@@ -46,39 +61,42 @@ jobs:
           node-version: 22
           cache: npm
 
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.done.outputs.skip != 'true'
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.done.outputs.skip != 'true'
+        with:
+          workspaces: src-tauri
+
       - name: Install
         if: steps.done.outputs.skip != 'true'
         run: npm ci
 
-      - name: Check the tag matches package.json
-        if: steps.done.outputs.skip != 'true' && startsWith(github.ref, 'refs/tags/v')
+      - name: Read the version
+        if: steps.done.outputs.skip != 'true'
+        id: v
         shell: bash
         run: |
-          v=$(node -p "require('./package.json').version")
-          if [ "v$v" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $v"; exit 1
+          v=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_NAME" != "${GITHUB_REF_NAME#v}" ] && [ "v$v" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the version in src-tauri/tauri.conf.json ($v)"; exit 1
           fi
+          for f in package.json; do
+            p=$(node -p "require('./$f').version")
+            [ "$p" = "$v" ] || { echo "::error::$f says $p, tauri.conf.json says $v"; exit 1; }
+          done
+          grep -q "^version = \"$v\"" src-tauri/Cargo.toml || { echo "::error::src-tauri/Cargo.toml doesn't say version $v"; exit 1; }
 
       - name: Test
         if: steps.done.outputs.skip != 'true'
-        run: npm test
-
-      # Publish to the repository this runs in, whatever it is called now (installed copies check
-      # the same place for updates).
-      - name: Point publishing at this repository
-        if: steps.done.outputs.skip != 'true'
-        shell: bash
-        env:
-          OWNER: ${{ github.repository_owner }}
-          REPO: ${{ github.event.repository.name }}
         run: |
-          node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));Object.assign(p.build.publish[0],{owner:process.env.OWNER,repo:process.env.REPO});fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
-          echo "Publishing to $OWNER/$REPO"
+          npm test
+          npm run test:rust
 
-      # electron-builder uploads its files in parallel, and each upload that finds no release creates
-      # one, so a tag push used to end up with two releases for the same tag (v0.3.0 did). Create it
-      # first, as a pre-release so installed copies don't see it before the files are up; the last
-      # step makes it the latest release.
+      # Create the release first, as a pre-release, so installed copies don't see it before the
+      # files are up; the last step makes it the latest release.
       - name: Create the release before uploading
         if: steps.done.outputs.skip != 'true' && startsWith(github.ref, 'refs/tags/v')
         shell: bash
@@ -90,12 +108,37 @@ jobs:
               --title "${GITHUB_REF_NAME#v}" --generate-notes
           fi
 
-      - name: Build and publish
+      - name: Build
         if: steps.done.outputs.skip != 'true'
-        run: npx electron-builder --win --publish always
+        run: npx tauri build
         env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-          EP_GH_IGNORE_TIME: 'true'
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+      # The same file name as 0.3's installers, then the feeds for both updaters.
+      - name: Name the installer and write the update feeds
+        if: steps.done.outputs.skip != 'true'
+        shell: bash
+        env:
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          mkdir out
+          src=$(ls src-tauri/target/release/bundle/nsis/*_${V}_x64-setup.exe)
+          cp "$src" "out/Volt-Download-Manager-Setup-$V.exe"
+          cp "$src.sig" "out/Volt-Download-Manager-Setup-$V.exe.sig"
+          tag="${GITHUB_REF_NAME}"
+          [ "$tag" != "${tag#v}" ] || tag="v$V"
+          gh release view "$tag" --json body -q .body > notes.md 2>/dev/null || true
+          node scripts/release-feeds.js --exe "out/Volt-Download-Manager-Setup-$V.exe" \
+            --sig "out/Volt-Download-Manager-Setup-$V.exe.sig" --version "$V" \
+            --base "https://github.com/${GITHUB_REPOSITORY}/releases/download/$tag" --notes notes.md
+          ls -l out
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+
+      - name: Upload
+        if: steps.done.outputs.skip != 'true'
+        shell: bash
+        run: gh release upload "$TAG" out/* --clobber
 
       - name: Mark as the latest release
         if: steps.done.outputs.skip != 'true' && startsWith(github.ref, 'refs/tags/v')

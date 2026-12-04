@@ -1214,6 +1214,11 @@ impl Manager {
     // ------------------------------------------------------------------ shutdown
 
     /// Pause everything that is running (waiting up to 3 s), then save.
+    /// The downloads running now (to pick up again after an update restarts Volt).
+    pub fn active_ids(&self) -> Vec<String> {
+        self.jobs().into_iter().filter(Job::active).map(|j| j.id().to_string()).collect()
+    }
+
     pub async fn shutdown(&self) {
         let active: Vec<Job> = self.jobs().into_iter().filter(Job::active).collect();
         for j in &active {
