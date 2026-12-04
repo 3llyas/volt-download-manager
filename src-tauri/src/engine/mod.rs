@@ -12,7 +12,7 @@ use std::sync::RwLock;
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
 
-pub use manager::Manager;
+pub use manager::{Job, Manager};
 
 /// Sends an event to the windows (`updates`, `added`, `removed`, `settings`, `queue`, ...).
 pub trait Emitter: Send + Sync + 'static {
@@ -47,6 +47,9 @@ pub struct Shared {
     /// The runtime downloads run on (commands may call in from outside it).
     pub rt: tokio::runtime::Handle,
     pub retry: RetryPolicy,
+    /// The folder volt-store.json is in; video helpers (`tools`) and sign-in cookies
+    /// (`cookies`) live beside it.
+    pub data_dir: std::path::PathBuf,
 }
 
 impl Shared {

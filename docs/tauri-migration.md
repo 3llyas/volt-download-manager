@@ -104,8 +104,22 @@ None of this is installed yet:
 - The single-instance lock follows the app identifier, so a dev build and an installed 0.4 build can't run at once. 0.3 (Electron) uses its own lock, so it can.
 - A debug `Volt.exe` started on its own looks for the static server `tauri dev` runs: start it with `npm run tauri dev -- -- <args>` instead.
 
+**Stage 4 (done):**
+- Video downloads in Rust (`src-tauri/src/video/`): yt-dlp runs as a child process with no console window, progress comes from a `--progress-template`, and the saved path from `--print-to-file after_move:filepath`. Pausing or deleting stops the whole process tree (`taskkill /T /F` on Windows).
+- The tools install (`video/tools.rs`) fetches yt-dlp, Deno and ffmpeg into `<data>/tools`:
+  - yt-dlp: `SHA2-256SUMS`, checked against its release signature and the pinned yt-dlp key (`video/pgp.rs`: OpenPGP parsing by hand plus the `rsa` crate). Only SHA-2 signatures count; 0.3 also took SHA-1.
+  - ffmpeg (Windows): BtbN's `checksums.sha256`; only `bin/*.exe|dll` are kept, without ffplay.
+  - Deno: the release's `.sha256sum`.
+- **Deno replaces Electron's Node** as yt-dlp's JS runtime for YouTube (`--js-runtimes deno:<path>`). yt-dlp runs it sandboxed (no `--allow-*` flags, `--no-remote`). A Deno already on PATH is used if Volt hasn't installed its own. The setup dialog and Options list it (about 41 MB); Options keeps working against 0.3, whose status has no runtime field.
+- Reading a page, quality choices, MP3, subtitles, tags and cover art, chapters, playlists (numbered files, an ordered `.m3u8`, `folder.jpg`), the speed limits (a per-file change restarts yt-dlp), pause and resume: all ported from 0.3 (`video/ytdlp.rs`, `video/download.rs`).
+- Cookies from the bridge's `/video` wait in memory for an hour under a random token (`video/cookies.rs`); the renderer only sees the token. A page is read as a visitor first; only a sign-in error makes Volt write a cookie file (in `<data>/cookies`) and try again. A download's cookie file is deleted when it finishes or is removed.
+- The manager holds files and videos side by side (`Job::File` / `Job::Video`); an unknown kind in the store (a later Volt's) is kept unchanged and can't start.
+- Fixed while porting: deleting an unfinished video also removes yt-dlp's not-yet-embedded cover art (`.jpg`/`.webp`/`.png` next to the `.part`).
+- Tests: 17 video tests (0.3's `video.test.js` and `signin-subs.test.js` on the same fixtures, the Deno hash file, a missing yt-dlp), and the store test now covers a video entry and an unknown kind. 10 unit, 3 bridge, 13 engine, 17 video in all.
+- Checked on Windows 11: `/video` with cookies opened the setup dialog (yt-dlp, Deno, ffmpeg, about 144 MB); all three installed and passed their checks; the video dialog then opened by itself and read the page (thumbnail, chapters, choices). Downloaded a 240p video (merged H.264 + AAC with cover, tags and 3 chapters, per ffprobe); a 360p 4K short film under a 400 KB/s global limit, paused, resumed, switched to a 1500 KB/s per-file limit (about 1493 KB/s) and completed intact; 2 playlist entries as MP3 through the queue (numbered, `.m3u8`, `folder.jpg`, album and track tags). Errors for a page with no video and an unavailable one read as in 0.3. Deleting a running video left no files and no yt-dlp process.
+- Not checked: the sign-in retry with real cookies (it needs a video that requires signing in).
+
 **Not yet:**
-- Video (stage 4).
 - The updater, the installer and the 0.3 upgrade path (stage 5).
 - Snap layouts on the maximize button.
 

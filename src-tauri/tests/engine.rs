@@ -282,37 +282,46 @@ async fn a_remembered_category_folder_wins_and_forgetting_it_restores_the_defaul
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_store_keeps_what_this_build_cannot_run_yet() {
-    // A store written by Volt 0.3 (Electron): a video download and a setting this build doesn't
-    // know must survive a load and a save untouched.
+async fn the_store_keeps_what_this_build_cannot_run() {
+    // A store written by Volt 0.3 (Electron): its video download loads as a video and keeps its
+    // fields; an entry of a kind this build doesn't know and a setting it doesn't know survive
+    // a load and a save untouched.
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().to_path_buf();
     let video = json!({
         "id": "vid1", "kind": "video", "url": "https://video.test/watch?v=1", "title": "A video",
-        "filename": "A video.mp4", "dir": dir.to_string_lossy(), "status": "paused", "format": "137+140",
-        "streams": [{ "id": "137", "label": "Video", "size": 100, "done": 40 }], "size": 100
+        "filename": "A video.mp4", "dir": dir.to_string_lossy(), "status": "downloading", "format": "137+140",
+        "streams": [{ "id": "137", "label": "Video", "size": 100, "done": 40 }], "size": 100, "futureVideoField": "x"
     });
     let file = json!({
         "id": "file1", "url": "https://files.test/x.zip", "filename": "x.zip", "dir": dir.to_string_lossy(),
         "status": "downloading", "size": 10, "segments": [{ "start": 0, "end": 9, "pos": 4 }], "someFutureField": 7
     });
-    let store = json!({ "version": 1, "settings": { "theme": "dark", "futureSetting": { "a": 1 } }, "downloads": [video, file] });
+    let other = json!({ "id": "tor1", "kind": "torrent", "magnet": "magnet:?xt=urn:btih:0", "status": "paused" });
+    let store = json!({ "version": 1, "settings": { "theme": "dark", "futureSetting": { "a": 1 } }, "downloads": [video, file, other] });
     std::fs::write(dir.join("store.json"), serde_json::to_vec(&store).unwrap()).unwrap();
 
     let m = Manager::load(dir.join("store.json"), &dir, Arc::new(Quiet), RetryPolicy::default()).await;
     let list = m.list();
-    assert_eq!(list.len(), 2);
+    assert_eq!(list.len(), 3);
     assert_eq!(list[0]["downloaded"], 40, "a video shows its progress");
+    assert_eq!(list[0]["status"], "paused", "a video that was running comes back paused");
+    assert!(m.video("vid1").is_some());
     assert_eq!(list[1]["status"], "paused", "a download that was running comes back paused");
     assert_eq!(list[1]["downloaded"], 4);
-    assert!(m.start(&["vid1".into()]).is_err(), "videos aren't in this build yet");
+    assert!(m.start(&["tor1".into()]).is_err(), "an unknown kind can't run");
     m.set_settings(&json!({ "maxConnections": 4 }));
     m.shutdown().await;
 
     let saved: Value = serde_json::from_slice(&std::fs::read(dir.join("store.json")).unwrap()).unwrap();
-    assert_eq!(saved["downloads"][0], store["downloads"][0], "the video entry is unchanged");
+    let v = &saved["downloads"][0];
+    for key in ["id", "kind", "url", "title", "filename", "dir", "format", "streams", "size", "futureVideoField"] {
+        assert_eq!(v[key], store["downloads"][0][key], "the video keeps {key}");
+    }
+    assert_eq!(v["status"], "paused");
     assert_eq!(saved["downloads"][1]["someFutureField"], 7);
     assert_eq!(saved["downloads"][1]["segments"][0]["pos"], 4);
+    assert_eq!(saved["downloads"][2], store["downloads"][2], "the unknown entry is unchanged");
     assert_eq!(saved["settings"]["futureSetting"]["a"], 1);
     assert_eq!(saved["settings"]["theme"], "dark");
     assert_eq!(saved["settings"]["maxConnections"], 4);

@@ -1,13 +1,18 @@
 //! The download list, the main queue and its scheduler, settings, and persistence to
-//! volt-store.json (port of src/main/engine/manager.js; videos come in a later stage).
+//! volt-store.json (port of src/main/engine/manager.js).
 //!
-//! The store is shared with the Electron build: entries this build can't run yet (video
-//! downloads) and settings it doesn't know are kept and written back unchanged.
+//! The store is shared with the Electron build: entries of a kind this build doesn't know and
+//! settings it doesn't know are kept and written back unchanged.
 
 use super::download::{DlEvent, Download, Record};
 use super::limiter::RateLimiter;
 use super::util::{category_for, category_name, filename_from_url, now_ms, sanitize_filename, uid};
 use super::{Emitter, RetryPolicy, Shared};
+use crate::video::cookies::{write_cookie_file, Cookie};
+use crate::video::download::{PlaylistInfo, Stream, VideoDownload, VideoRecord};
+use crate::video::tools::Tools;
+use crate::video::ytdlp::Subs;
+use base64::Engine as _;
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -18,7 +23,7 @@ use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
-const NOT_YET: &str = "Video downloads aren't in this preview of the Tauri build yet. Use Volt 0.3 for this one.";
+const UNKNOWN_KIND: &str = "This download was added by another version of Volt, and this one can't run it.";
 
 pub fn default_settings(home: &Path) -> Value {
     json!({
@@ -62,9 +67,144 @@ pub fn deep_merge(a: &mut Value, b: &Value) {
     }
 }
 
-enum Item {
+/// The fields the list and the queue use, whatever the kind of download.
+trait Common {
+    fn queued(&mut self) -> &mut bool;
+    fn status(&mut self) -> &mut String;
+    fn error(&mut self) -> &mut Option<String>;
+    fn place(&self) -> (&str, &str);
+    fn running(&self) -> bool;
+}
+
+impl Common for Record {
+    fn queued(&mut self) -> &mut bool {
+        &mut self.queued
+    }
+    fn status(&mut self) -> &mut String {
+        &mut self.status
+    }
+    fn error(&mut self) -> &mut Option<String> {
+        &mut self.error
+    }
+    fn place(&self) -> (&str, &str) {
+        (&self.dir, &self.filename)
+    }
+    fn running(&self) -> bool {
+        self.active()
+    }
+}
+
+impl Common for VideoRecord {
+    fn queued(&mut self) -> &mut bool {
+        &mut self.queued
+    }
+    fn status(&mut self) -> &mut String {
+        &mut self.status
+    }
+    fn error(&mut self) -> &mut Option<String> {
+        &mut self.error
+    }
+    fn place(&self) -> (&str, &str) {
+        (&self.dir, &self.filename)
+    }
+    fn running(&self) -> bool {
+        self.active()
+    }
+}
+
+/// A download the manager runs: a file (segmented HTTP) or a video page (yt-dlp).
+#[derive(Clone)]
+pub enum Job {
     File(Arc<Download>),
-    /// A download this build can't run yet (a video): kept as it was saved.
+    Video(Arc<VideoDownload>),
+}
+
+impl Job {
+    pub fn id(&self) -> &str {
+        match self {
+            Job::File(d) => &d.id,
+            Job::Video(v) => &v.id,
+        }
+    }
+    pub fn snapshot(&self) -> Value {
+        match self {
+            Job::File(d) => d.snapshot(),
+            Job::Video(v) => v.snapshot(),
+        }
+    }
+    /// What volt-store.json keeps.
+    fn saved(&self) -> Value {
+        match self {
+            Job::File(d) => serde_json::to_value(d.record()).unwrap_or(Value::Null),
+            Job::Video(v) => serde_json::to_value(v.record()).unwrap_or(Value::Null),
+        }
+    }
+    fn with<R>(&self, f: impl FnOnce(&mut dyn Common) -> R) -> R {
+        match self {
+            Job::File(d) => d.with_record(|r| f(r)),
+            Job::Video(v) => v.with_record(|r| f(r)),
+        }
+    }
+    pub fn status(&self) -> String {
+        match self {
+            Job::File(d) => d.status(),
+            Job::Video(v) => v.status(),
+        }
+    }
+    /// Running (for a video, also while it is finishing the file).
+    pub fn active(&self) -> bool {
+        match self {
+            Job::File(d) => d.active(),
+            Job::Video(v) => v.active(),
+        }
+    }
+    pub fn start(&self) {
+        match self {
+            Job::File(d) => d.start(),
+            Job::Video(v) => v.start(),
+        }
+    }
+    pub fn pause(&self) {
+        match self {
+            Job::File(d) => d.pause(),
+            Job::Video(v) => v.pause(),
+        }
+    }
+    fn changed(&self, persist: bool) {
+        match self {
+            Job::File(d) => d.changed(persist),
+            Job::Video(v) => v.changed(persist),
+        }
+    }
+    fn activity(&self) -> Option<(f64, i64, i64)> {
+        match self {
+            Job::File(d) => d.activity(),
+            Job::Video(v) => v.activity(),
+        }
+    }
+    async fn wait_until_stopped(&self, max: Duration) {
+        match self {
+            Job::File(d) => d.wait_until_stopped(max).await,
+            Job::Video(v) => v.wait_until_stopped(max).await,
+        }
+    }
+    async fn remove_files(&self, delete_file: bool) {
+        match self {
+            Job::File(d) => d.remove_files(delete_file).await,
+            Job::Video(v) => v.remove_files(delete_file).await,
+        }
+    }
+    fn place(&self) -> (String, String) {
+        self.with(|r| {
+            let (d, f) = r.place();
+            (d.to_string(), f.to_string())
+        })
+    }
+}
+
+enum Item {
+    Job(Job),
+    /// A download of a kind this build doesn't know: kept as it was saved.
     Other(Value),
 }
 
@@ -92,6 +232,71 @@ pub struct InspectOptions {
     pub referrer: String,
     pub cookies: String,
     pub filename: Option<String>,
+}
+
+/// A video page in a quality the video dialog offered (`choice`, one of video_info's choices).
+#[derive(Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VideoAddOptions {
+    pub url: String,
+    pub title: String,
+    pub filename: Option<String>,
+    pub dir: Option<String>,
+    pub choice: Value,
+    pub description: String,
+    pub start: Option<bool>,
+    pub queue: bool,
+    pub playlist: Option<PlaylistInfo>,
+    pub size: Option<f64>,
+    pub subs: Option<Value>,
+    /// The browser's sign-in for the site, when the video was found only with it.
+    #[serde(skip)]
+    pub cookies: Vec<Cookie>,
+}
+
+/// The chosen videos of a playlist.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PlaylistAddOptions {
+    pub playlist: Value,
+    pub entries: Vec<Value>,
+    pub dir: Option<String>,
+    pub choice: Value,
+    pub number: Option<bool>,
+    pub m3u: Option<bool>,
+    pub start: Option<bool>,
+    pub subs: Option<Value>,
+    #[serde(skip)]
+    pub cookies: Vec<Cookie>,
+}
+
+fn text(v: &Value, key: &str) -> String {
+    match v.get(key) {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn is_web_url(u: &str) -> bool {
+    matches!(url::Url::parse(u), Ok(p) if p.scheme() == "http" || p.scheme() == "https")
+}
+
+/// A video's subtitle request as the dialog sends it → what the download keeps (none for audio).
+fn subs_for(subs: Option<&Value>, audio: bool) -> Option<Subs> {
+    let s = subs?;
+    let langs: Vec<String> = s.get("langs")?.as_array()?.iter().take(10).map(|l| l.as_str().map(str::to_string).unwrap_or_else(|| l.to_string())).collect();
+    if langs.is_empty() || audio {
+        return None;
+    }
+    let auto = match s.get("auto") {
+        Some(Value::Bool(true)) => Value::Bool(true),
+        Some(Value::Bool(false)) | Some(Value::Null) | None => Value::Bool(false),
+        Some(Value::String(t)) if t.is_empty() => Value::Bool(false),
+        Some(Value::Number(n)) if n.as_f64() == Some(0.0) => Value::Bool(false),
+        Some(_) => Value::String("fallback".into()),
+    };
+    Some(Subs { langs, auto, embed: s.get("embed") != Some(&Value::Bool(false)) })
 }
 
 pub struct Manager {
@@ -132,21 +337,24 @@ impl Manager {
             tx,
             rt: tokio::runtime::Handle::current(),
             retry,
+            data_dir: store_file.parent().map(Path::to_path_buf).unwrap_or_default(),
         });
         let mut items = IndexMap::new();
         for v in raw_downloads {
             let Some(id) = v.get("id").and_then(Value::as_str).map(str::to_string) else { continue };
-            let is_file = v.get("kind").map_or(true, |k| k == "file");
-            let item = match (is_file, serde_json::from_value::<Record>(v.clone())) {
-                (true, Ok(rec)) => Item::File(Download::new(rec, shared.clone())),
-                _ => {
-                    let mut v = v;
-                    if matches!(v.get("status").and_then(Value::as_str), Some("downloading" | "connecting")) {
-                        v["status"] = "paused".into();
-                    }
-                    Item::Other(v)
-                }
+            let kind = v.get("kind").and_then(Value::as_str).unwrap_or("file").to_string();
+            let item = match kind.as_str() {
+                "file" => serde_json::from_value::<Record>(v.clone()).ok().map(|r| Item::Job(Job::File(Download::new(r, shared.clone())))),
+                "video" => serde_json::from_value::<VideoRecord>(v.clone()).ok().map(|r| Item::Job(Job::Video(VideoDownload::new(r, shared.clone())))),
+                _ => None,
             };
+            let item = item.unwrap_or_else(|| {
+                let mut v = v;
+                if matches!(v.get("status").and_then(Value::as_str), Some("downloading" | "connecting" | "finishing")) {
+                    v["status"] = "paused".into();
+                }
+                Item::Other(v)
+            });
             items.insert(id, item);
         }
         let m = Arc::new(Manager {
@@ -163,6 +371,16 @@ impl Manager {
         m.shared.rt.spawn(Self::event_loop(Arc::downgrade(&m), rx));
         m.shared.rt.spawn(Self::scheduler_loop(Arc::downgrade(&m)));
         m
+    }
+
+    /// Where yt-dlp, Deno and ffmpeg are kept.
+    pub fn tools(&self) -> Tools {
+        Tools::new(self.shared.data_dir.join("tools"))
+    }
+
+    /// Where the cookie files of videos that need a sign-in are kept.
+    pub fn cookie_dir(&self) -> PathBuf {
+        self.shared.data_dir.join("cookies")
     }
 
     /// Handles the downloads' events, batches window updates (about 4 a second) and saves the
@@ -189,7 +407,7 @@ impl Manager {
         }
     }
 
-    fn on_event(&self, ev: DlEvent) {
+    fn on_event(self: &Arc<Self>, ev: DlEvent) {
         match ev {
             DlEvent::Changed { id, persist } => {
                 self.dirty.lock().unwrap().insert(id);
@@ -198,15 +416,25 @@ impl Manager {
                 }
             }
             DlEvent::Completed { id } => {
-                if let Some(d) = self.get(&id) {
-                    self.emitter.emit("completed", d.snapshot());
+                if let Some(j) = self.job(&id) {
+                    self.emitter.emit("completed", j.snapshot());
+                    if let Job::Video(v) = &j {
+                        if let Some(key) = v.record().playlist.map(|p| p.key) {
+                            let me = self.clone();
+                            self.shared.rt.spawn(async move {
+                                if let Err(e) = me.write_playlist_file(&key).await {
+                                    eprintln!("Playlist file: {e}");
+                                }
+                            });
+                        }
+                    }
                 }
                 self.pump();
                 self.check_queue_done();
             }
             DlEvent::Failed { id, error } => {
-                if let Some(d) = self.get(&id) {
-                    self.emitter.emit("failed", json!({ "item": d.snapshot(), "error": error }));
+                if let Some(j) = self.job(&id) {
+                    self.emitter.emit("failed", json!({ "item": j.snapshot(), "error": error }));
                 }
                 self.pump();
                 self.check_queue_done();
@@ -223,7 +451,7 @@ impl Manager {
         if ids.is_empty() {
             return;
         }
-        let items: Vec<Value> = ids.iter().filter_map(|id| self.get(id)).map(|d| d.snapshot()).collect();
+        let items: Vec<Value> = ids.iter().filter_map(|id| self.job(id)).map(|j| j.snapshot()).collect();
         if !items.is_empty() {
             self.emitter.emit("updates", Value::Array(items));
         }
@@ -243,7 +471,7 @@ impl Manager {
             .unwrap()
             .values()
             .map(|i| match i {
-                Item::File(d) => serde_json::to_value(d.record()).unwrap_or(Value::Null),
+                Item::Job(j) => j.saved(),
                 Item::Other(v) => v.clone(),
             })
             .collect();
@@ -259,28 +487,43 @@ impl Manager {
 
     // ------------------------------------------------------------------ downloads
 
-    pub fn get(&self, id: &str) -> Option<Arc<Download>> {
+    pub fn job(&self, id: &str) -> Option<Job> {
         match self.items.lock().unwrap().get(id) {
-            Some(Item::File(d)) => Some(d.clone()),
+            Some(Item::Job(j)) => Some(j.clone()),
             _ => None,
         }
     }
 
-    fn require(&self, id: &str) -> Result<Arc<Download>, String> {
-        let items = self.items.lock().unwrap();
-        match items.get(id) {
-            Some(Item::File(d)) => Ok(d.clone()),
-            Some(Item::Other(_)) => Err(NOT_YET.into()),
+    /// A file download.
+    pub fn get(&self, id: &str) -> Option<Arc<Download>> {
+        match self.job(id) {
+            Some(Job::File(d)) => Some(d),
+            _ => None,
+        }
+    }
+
+    /// A video download.
+    pub fn video(&self, id: &str) -> Option<Arc<VideoDownload>> {
+        match self.job(id) {
+            Some(Job::Video(v)) => Some(v),
+            _ => None,
+        }
+    }
+
+    fn require(&self, id: &str) -> Result<Job, String> {
+        match self.items.lock().unwrap().get(id) {
+            Some(Item::Job(j)) => Ok(j.clone()),
+            Some(Item::Other(_)) => Err(UNKNOWN_KIND.into()),
             None => Err("That download is no longer in the list.".into()),
         }
     }
 
-    fn files(&self) -> Vec<Arc<Download>> {
+    fn jobs(&self) -> Vec<Job> {
         self.items
             .lock()
             .unwrap()
             .values()
-            .filter_map(|i| if let Item::File(d) = i { Some(d.clone()) } else { None })
+            .filter_map(|i| if let Item::Job(j) = i { Some(j.clone()) } else { None })
             .collect()
     }
 
@@ -290,7 +533,7 @@ impl Manager {
             .unwrap()
             .values()
             .map(|i| match i {
-                Item::File(d) => d.snapshot(),
+                Item::Job(j) => j.snapshot(),
                 Item::Other(v) => other_snapshot(v),
             })
             .collect()
@@ -299,9 +542,8 @@ impl Manager {
     /// What is downloading, for the tray and the taskbar button: (downloads, bytes a second,
     /// total size and bytes done of those whose size is known).
     pub fn activity(&self) -> (usize, f64, i64, i64) {
-        let items = self.items.lock().unwrap();
         let mut a = (0, 0.0, 0, 0);
-        for (speed, size, done) in items.values().filter_map(|i| if let Item::File(d) = i { d.activity() } else { None }) {
+        for (speed, size, done) in self.jobs().iter().filter_map(Job::activity) {
             a.0 += 1;
             a.1 += speed;
             if size > 0 {
@@ -365,11 +607,25 @@ impl Manager {
         }))
     }
 
+    fn insert(&self, job: Job, start: bool, queue: bool) -> Value {
+        self.items.lock().unwrap().insert(job.id().to_string(), Item::Job(job.clone()));
+        let snap = job.snapshot();
+        self.emitter.emit("added", snap.clone());
+        self.save();
+        if start && !queue {
+            job.start();
+        }
+        if queue {
+            self.pump();
+            self.emitter.emit("queue", self.queue_state());
+        }
+        snap
+    }
+
     pub fn add(&self, o: AddOptions) -> Result<Value, String> {
         let url = o.url.trim().to_string();
-        match url::Url::parse(&url) {
-            Ok(u) if u.scheme() == "http" || u.scheme() == "https" => {}
-            _ => return Err("Enter a valid http(s) address.".into()),
+        if !is_web_url(&url) {
+            return Err("Enter a valid http(s) address.".into());
         }
         let name = sanitize_filename(
             &o.filename.filter(|f| !f.is_empty()).or_else(|| filename_from_url(&url)).unwrap_or_else(|| "download".into()),
@@ -402,30 +658,187 @@ impl Manager {
             elapsed: 0,
             extra: Map::new(),
         };
-        let d = Download::new(rec, self.shared.clone());
-        self.items.lock().unwrap().insert(d.id.clone(), Item::File(d.clone()));
-        let snap = d.snapshot();
-        self.emitter.emit("added", snap.clone());
-        self.save();
-        if o.start.unwrap_or(true) && !o.queue {
-            d.start();
+        Ok(self.insert(Job::File(Download::new(rec, self.shared.clone())), o.start.unwrap_or(true), o.queue))
+    }
+
+    /// A video page, downloaded through yt-dlp in the chosen quality.
+    pub fn add_video(&self, o: VideoAddOptions) -> Result<Value, String> {
+        let url = o.url.trim().to_string();
+        if !is_web_url(&url) {
+            return Err("Enter a valid http(s) address.".into());
         }
-        if o.queue {
-            self.pump();
+        let c = &o.choice;
+        let format = text(c, "format");
+        if format.is_empty() {
+            return Err("Pick a quality first.".into());
+        }
+        let ext = Some(text(c, "ext")).filter(|e| !e.is_empty()).unwrap_or_else(|| "mp4".into());
+        let audio = text(c, "kind") == "audio";
+        let category = if audio { "music" } else { "video" };
+        let named = o.filename.clone().filter(|f| !f.is_empty()).unwrap_or_else(|| if o.title.is_empty() { "video".into() } else { o.title.clone() });
+        let named = match named.len().checked_sub(ext.len() + 1) {
+            Some(i) if named.is_char_boundary(i) && named[i..].eq_ignore_ascii_case(&format!(".{ext}")) => named[..i].to_string(),
+            _ => named,
+        };
+        let base = sanitize_filename(&named);
+        let dir = o.dir.clone().filter(|d| !d.is_empty()).unwrap_or_else(|| self.folder_for(category));
+        let name = self.unique_name(&dir, &format!("{base}.{ext}"));
+        let id = uid();
+        let cookie_file = if o.cookies.is_empty() {
+            String::new()
+        } else {
+            let file = self.cookie_dir().join(format!("{id}.txt"));
+            write_cookie_file(&file, &o.cookies).map_err(|e| format!("Couldn't keep the site's sign-in: {e}"))?;
+            file.to_string_lossy().into_owned()
+        };
+        let streams: Vec<Stream> = c
+            .get("streams")
+            .and_then(Value::as_array)
+            .map(|l| l.iter().map(|s| Stream { id: text(s, "id"), label: text(s, "label"), size: s.get("size").and_then(Value::as_f64).unwrap_or(0.0) as i64, done: 0 }).collect())
+            .unwrap_or_default();
+        let choice_size = c.get("size").and_then(Value::as_f64).unwrap_or(0.0);
+        let size = match o.size {
+            Some(s) if s > 0.0 => s as i64,
+            _ if choice_size > 0.0 => choice_size as i64,
+            _ => -1,
+        };
+        let label = [text(c, "label"), text(c, "detail")].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
+        let stream_count = c.get("streamCount").and_then(Value::as_u64).filter(|&n| n > 0).map(|n| n as u32).unwrap_or((streams.len() as u32).max(1));
+        let rec = VideoRecord {
+            kind: "video".into(),
+            id,
+            url,
+            title: if o.title.is_empty() { base.clone() } else { o.title.clone() },
+            filename: name,
+            dir,
+            category: category.into(),
+            description: o.description.clone(),
+            size,
+            status: if o.queue { "queued".into() } else { "paused".into() },
+            added: now_ms(),
+            last_try: None,
+            completed_at: None,
+            error: None,
+            queued: o.queue,
+            speed_limit: 0,
+            elapsed: 0,
+            format,
+            format_label: label,
+            mp3: c.get("mp3").and_then(Value::as_bool).unwrap_or(false),
+            ext,
+            streams,
+            stream_count,
+            playlist: o.playlist.clone(),
+            subs: subs_for(o.subs.as_ref(), audio),
+            cookie_file,
+            extra: Map::new(),
+        };
+        Ok(self.insert(Job::Video(VideoDownload::new(rec, self.shared.clone())), o.start.unwrap_or(true), o.queue))
+    }
+
+    /// The chosen videos of a playlist, each a queued video download in one folder, numbered in
+    /// playlist order. Each file is tagged with the playlist as its album; a .m3u8 playlist file
+    /// and folder.jpg (the playlist's picture) are written so players show the folder as one list.
+    pub async fn add_video_playlist(&self, o: PlaylistAddOptions) -> Result<Vec<Value>, String> {
+        if text(&o.choice, "format").is_empty() {
+            return Err("Pick a quality first.".into());
+        }
+        let entries: Vec<&Value> = o.entries.iter().filter(|e| is_web_url(&text(e, "url"))).collect();
+        if entries.is_empty() {
+            return Err("Pick at least one video.".into());
+        }
+        let p = &o.playlist;
+        let title = Some(text(p, "title")).filter(|t| !t.is_empty()).unwrap_or_else(|| "Playlist".into());
+        let audio = text(&o.choice, "kind") == "audio";
+        let dir = o
+            .dir
+            .clone()
+            .filter(|d| !d.is_empty())
+            .unwrap_or_else(|| Path::new(&self.folder_for(if audio { "music" } else { "video" })).join(sanitize_filename(&title)).to_string_lossy().into_owned());
+        tokio::fs::create_dir_all(&dir).await.map_err(|e| format!("Could not create the folder: {e}"))?;
+        let index_of = |e: &Value| e.get("index").and_then(Value::as_u64).unwrap_or(0);
+        let count = entries.iter().map(|e| index_of(e)).chain([p.get("count").and_then(Value::as_u64).unwrap_or(0)]).max().unwrap_or(0);
+        let width = count.to_string().len().max(2);
+        let id = Some(text(p, "id")).filter(|t| !t.is_empty()).unwrap_or_else(|| title.clone());
+        let key = format!("{id}|{dir}").to_lowercase();
+        let kbps = o.choice.get("kbps").and_then(Value::as_f64).unwrap_or(0.0);
+        let mut added = Vec::new();
+        for e in entries {
+            let index = index_of(e);
+            let etitle = text(e, "title");
+            let base = if o.number.unwrap_or(true) { format!("{index:0width$} - {etitle}") } else { etitle.clone() };
+            let duration = e.get("duration").and_then(Value::as_f64).unwrap_or(0.0);
+            added.push(self.add_video(VideoAddOptions {
+                url: text(e, "url"),
+                title: etitle,
+                filename: Some(sanitize_filename(&base)),
+                dir: Some(dir.clone()),
+                choice: o.choice.clone(),
+                start: Some(false),
+                queue: true,
+                subs: o.subs.clone(),
+                cookies: o.cookies.clone(),
+                size: Some(if duration > 0.0 && kbps > 0.0 { (duration * kbps * 125.0).round() } else { -1.0 }),
+                playlist: Some(PlaylistInfo {
+                    key: key.clone(),
+                    title: title.clone(),
+                    uploader: text(p, "uploader"),
+                    count,
+                    m3u: o.m3u.unwrap_or(true),
+                    index,
+                    duration: Some(duration),
+                }),
+                ..Default::default()
+            })?);
+        }
+        let thumb = text(p, "thumbnail");
+        if !thumb.is_empty() {
+            let d = dir.clone();
+            self.shared.rt.spawn(async move {
+                let _ = save_cover(Path::new(&d), &thumb).await;
+            });
+        }
+        if o.start.unwrap_or(true) {
+            self.start_queue();
+        } else {
             self.emitter.emit("queue", self.queue_state());
         }
-        Ok(snap)
+        Ok(added)
+    }
+
+    /// Rewrite <playlist>.m3u8 with the videos of the playlist that have finished, in order.
+    pub async fn write_playlist_file(&self, key: &str) -> std::io::Result<()> {
+        let mut items: Vec<VideoRecord> = self
+            .jobs()
+            .into_iter()
+            .filter_map(|j| if let Job::Video(v) = j { Some(v.record()) } else { None })
+            .filter(|r| r.playlist.as_ref().is_some_and(|p| p.key == key))
+            .collect();
+        items.sort_by_key(|r| r.playlist.as_ref().map_or(0, |p| p.index));
+        let Some(first) = items.first().cloned() else { return Ok(()) };
+        let pl = first.playlist.clone().unwrap_or_default();
+        if !pl.m3u {
+            return Ok(());
+        }
+        let done: Vec<&VideoRecord> = items.iter().filter(|r| r.status == "completed" && r.dir == first.dir).collect();
+        if done.is_empty() {
+            return Ok(());
+        }
+        let one_line = |s: &str| s.split(['\r', '\n']).filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" ");
+        let mut lines = vec!["#EXTM3U".to_string(), format!("#PLAYLIST:{}", one_line(&pl.title))];
+        for r in done {
+            let secs = r.playlist.as_ref().and_then(|p| p.duration).map_or(0, |d| d.round() as i64);
+            let name = if r.title.is_empty() { &r.filename } else { &r.title };
+            lines.push(format!("#EXTINF:{},{}", if secs != 0 { secs } else { -1 }, one_line(name)));
+            lines.push(r.filename.clone());
+        }
+        let file = Path::new(&first.dir).join(format!("{}.m3u8", sanitize_filename(&pl.title)));
+        tokio::fs::write(file, lines.join("\r\n") + "\r\n").await
     }
 
     /// A name not used by another download in that folder, nor by a file already there.
     pub fn unique_name(&self, dir: &str, name: &str) -> String {
-        let taken: HashSet<String> = self
-            .files()
-            .iter()
-            .map(|d| d.record())
-            .filter(|r| r.dir == dir)
-            .map(|r| r.filename.to_lowercase())
-            .collect();
+        let taken: HashSet<String> = self.jobs().iter().map(Job::place).filter(|(d, _)| d == dir).map(|(_, f)| f.to_lowercase()).collect();
         let p = Path::new(name);
         let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| name.into());
         let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
@@ -440,24 +853,23 @@ impl Manager {
 
     pub fn start(&self, ids: &[String]) -> Result<(), String> {
         for id in ids {
-            let d = self.require(id)?;
-            d.start();
+            self.require(id)?.start();
         }
         Ok(())
     }
 
     pub fn pause(&self, ids: &[String]) {
         for id in ids {
-            if let Some(d) = self.get(id) {
-                d.pause();
+            if let Some(j) = self.job(id) {
+                j.pause();
             }
         }
     }
 
     pub fn pause_all(&self) {
         self.queue_running.store(false, Ordering::SeqCst);
-        for d in self.files() {
-            d.pause();
+        for j in self.jobs() {
+            j.pause();
         }
         self.emitter.emit("queue", self.queue_state());
     }
@@ -465,16 +877,16 @@ impl Manager {
     pub async fn remove(&self, ids: &[String], delete_file: bool) {
         for id in ids {
             let item = self.items.lock().unwrap().get(id).map(|i| match i {
-                Item::File(d) => Some(d.clone()),
+                Item::Job(j) => Some(j.clone()),
                 Item::Other(_) => None,
             });
             match item {
-                Some(Some(d)) => {
-                    if d.active() {
-                        d.pause();
-                        d.wait_until_stopped(Duration::from_secs(5)).await;
+                Some(Some(j)) => {
+                    if j.active() {
+                        j.pause();
+                        j.wait_until_stopped(Duration::from_secs(5)).await;
                     }
-                    d.remove_files(delete_file).await;
+                    j.remove_files(delete_file).await;
                 }
                 Some(None) => {}
                 None => continue,
@@ -486,78 +898,146 @@ impl Manager {
     }
 
     pub async fn remove_completed(&self) -> Vec<String> {
-        let ids: Vec<String> = self.files().iter().filter(|d| d.status() == "completed").map(|d| d.id.clone()).collect();
+        let ids: Vec<String> = self.jobs().iter().filter(|j| j.status() == "completed").map(|j| j.id().to_string()).collect();
         self.remove(&ids, false).await;
         ids
     }
 
     pub fn update(&self, id: &str, patch: &Value) -> Result<(), String> {
-        let d = self.require(id)?;
-        if let Some(desc) = patch.get("description") {
-            d.with_record(|r| r.description = desc.as_str().map(str::to_string).unwrap_or_else(|| desc.to_string()));
-        }
-        if let Some(mc) = patch.get("maxConnections") {
-            d.with_record(|r| r.max_connections = mc.as_u64().filter(|&n| n > 0).map(|n| n as u32));
-        }
-        if let Some(sl) = patch.get("speedLimit") {
-            d.set_speed_limit(sl.as_u64().unwrap_or(0) as u32);
-        }
-        if let Some(name) = patch.get("filename").and_then(Value::as_str).filter(|n| !n.is_empty()) {
-            let st = d.status();
-            if !d.active() && st != "completed" {
-                d.suggest_name(name);
+        let job = self.require(id)?;
+        let desc = patch.get("description").map(|d| d.as_str().map(str::to_string).unwrap_or_else(|| d.to_string()));
+        let name = patch.get("filename").and_then(Value::as_str).filter(|n| !n.is_empty());
+        let limit = patch.get("speedLimit").map(|s| s.as_u64().unwrap_or(0) as u32);
+        match &job {
+            Job::File(d) => {
+                if let Some(desc) = desc {
+                    d.with_record(|r| r.description = desc);
+                }
+                if let Some(mc) = patch.get("maxConnections") {
+                    d.with_record(|r| r.max_connections = mc.as_u64().filter(|&n| n > 0).map(|n| n as u32));
+                }
+                if let Some(l) = limit {
+                    d.set_speed_limit(l);
+                }
+                if let Some(name) = name {
+                    if !d.active() && d.status() != "completed" {
+                        d.suggest_name(name);
+                    }
+                }
+            }
+            Job::Video(v) => {
+                if let Some(desc) = desc {
+                    v.with_record(|r| r.description = desc);
+                }
+                if let Some(l) = limit {
+                    v.set_speed_limit(l);
+                }
+                if let Some(name) = name {
+                    if !v.active() && v.status() != "completed" {
+                        v.suggest_name(name);
+                    }
+                }
             }
         }
-        d.changed(true);
+        job.changed(true);
         Ok(())
     }
 
     pub async fn rename(&self, id: &str, new_name: &str) -> Result<(), String> {
-        let d = self.require(id)?;
+        let job = self.require(id)?;
         let new_name = sanitize_filename(new_name);
-        let rec = d.record();
-        if rec.status == "completed" {
-            let target = Path::new(&rec.dir).join(&new_name);
+        let (dir, old) = job.place();
+        if job.status() == "completed" {
+            let target = Path::new(&dir).join(&new_name);
             if target.exists() {
                 return Err("A file with that name already exists.".into());
             }
-            tokio::fs::rename(rec.final_path(), &target).await.map_err(|e| e.to_string())?;
-            d.with_record(|r| r.filename = new_name.clone());
+            tokio::fs::rename(Path::new(&dir).join(&old), &target).await.map_err(|e| e.to_string())?;
+            match &job {
+                Job::File(d) => d.with_record(|r| r.filename = new_name.clone()),
+                Job::Video(v) => v.with_record(|r| {
+                    r.filename = new_name.clone();
+                    r.ext = super::util::ext_of(&new_name);
+                }),
+            }
         } else {
-            if rec.active() {
+            if job.active() {
                 return Err("Pause the download before renaming it.".into());
             }
-            let old_part = rec.part_path();
-            d.with_record(|r| r.filename = new_name.clone());
-            let _ = tokio::fs::rename(old_part, d.record().part_path()).await;
+            match &job {
+                Job::File(d) => {
+                    let old_part = d.record().part_path();
+                    d.with_record(|r| r.filename = new_name.clone());
+                    let _ = tokio::fs::rename(old_part, d.record().part_path()).await;
+                }
+                Job::Video(v) => {
+                    if v.record().streams.iter().any(|s| s.done > 0) {
+                        return Err("Rename this video once it has finished downloading.".into());
+                    }
+                    v.suggest_name(&new_name);
+                    job.changed(true);
+                    return Ok(());
+                }
+            }
         }
-        d.with_record(|r| r.category = category_for(&new_name).into());
-        d.changed(true);
+        let category = category_for(&new_name).to_string();
+        match &job {
+            Job::File(d) => d.with_record(|r| r.category = category),
+            Job::Video(v) => v.with_record(|r| r.category = category),
+        }
+        job.changed(true);
         Ok(())
     }
 
     pub async fn refresh_address(&self, id: &str, url: String) -> Result<(), String> {
-        self.require(id)?.refresh_address(url).await
+        match self.require(id)? {
+            Job::File(d) => d.refresh_address(url).await,
+            Job::Video(_) => Err("Videos don't need this: Volt asks the site for fresh links each time the download starts.".into()),
+        }
     }
 
     pub fn redownload(&self, id: &str) -> Result<Value, String> {
-        let r = self.require(id)?.record();
-        self.add(AddOptions {
-            url: r.url,
-            referrer: r.referrer,
-            cookies: r.cookies,
-            filename: Some(r.filename),
-            dir: Some(r.dir),
-            description: r.description,
-            start: Some(true),
-            ..Default::default()
-        })
+        match self.require(id)? {
+            Job::File(d) => {
+                let r = d.record();
+                self.add(AddOptions {
+                    url: r.url,
+                    referrer: r.referrer,
+                    cookies: r.cookies,
+                    filename: Some(r.filename),
+                    dir: Some(r.dir),
+                    description: r.description,
+                    start: Some(true),
+                    ..Default::default()
+                })
+            }
+            Job::Video(v) => {
+                let r = v.record();
+                let choice = json!({
+                    "format": r.format, "label": r.format_label, "ext": r.ext, "mp3": r.mp3,
+                    "kind": if r.category == "music" { "audio" } else { "video" }, "streamCount": r.stream_count,
+                    "streams": r.streams.iter().map(|s| json!({ "id": s.id, "label": s.label, "size": s.size })).collect::<Vec<_>>(),
+                });
+                self.add_video(VideoAddOptions {
+                    url: r.url,
+                    title: r.title,
+                    filename: Some(r.filename),
+                    dir: Some(r.dir),
+                    description: r.description,
+                    playlist: r.playlist,
+                    subs: r.subs.and_then(|s| serde_json::to_value(s).ok()),
+                    choice,
+                    ..Default::default()
+                })
+            }
+        }
     }
 
     /// Where a download's file is (or will be), and whether it's finished.
     pub fn paths(&self, id: &str) -> Option<(PathBuf, PathBuf, bool)> {
-        let r = self.get(id)?.record();
-        Some((r.final_path(), PathBuf::from(&r.dir), r.status == "completed"))
+        let job = self.job(id)?;
+        let (dir, name) = job.place();
+        Some((Path::new(&dir).join(name), PathBuf::from(&dir), job.status() == "completed"))
     }
 
     // ------------------------------------------------------------------ queue
@@ -571,7 +1051,7 @@ impl Manager {
         let queued: Vec<String> = items
             .values()
             .filter_map(|i| match i {
-                Item::File(d) => d.with_record(|r| r.queued.then(|| r.status.clone())),
+                Item::Job(j) => j.with(|r| (*r.queued()).then(|| r.status().clone())),
                 Item::Other(v) => v.get("queued").and_then(Value::as_bool).filter(|&q| q).map(|_| v["status"].as_str().unwrap_or("").to_string()),
             })
             .collect();
@@ -582,19 +1062,19 @@ impl Manager {
     /// running wait as "queued"; taken out, they are "paused".
     pub fn set_queued(&self, ids: &[String], queued: bool) {
         for id in ids {
-            let Some(d) = self.get(id) else { continue };
-            let changed = d.with_record(|r| {
-                if r.status == "completed" {
+            let Some(j) = self.job(id) else { continue };
+            let changed = j.with(|r| {
+                if r.status() == "completed" {
                     return false;
                 }
-                r.queued = queued;
-                if !r.active() && r.status != "finishing" {
-                    r.status = if queued { "queued".into() } else { "paused".into() };
+                *r.queued() = queued;
+                if !r.running() && r.status() != "finishing" {
+                    *r.status() = if queued { "queued".into() } else { "paused".into() };
                 }
                 true
             });
             if changed {
-                d.changed(true);
+                j.changed(true);
             }
         }
         if queued {
@@ -605,17 +1085,17 @@ impl Manager {
 
     pub fn start_queue(&self) {
         self.queue_running.store(true, Ordering::SeqCst);
-        for d in self.files() {
-            let woke = d.with_record(|r| {
-                let wake = r.queued && (r.status == "paused" || r.status == "error");
+        for j in self.jobs() {
+            let woke = j.with(|r| {
+                let wake = *r.queued() && (r.status() == "paused" || r.status() == "error");
                 if wake {
-                    r.status = "queued".into();
-                    r.error = None;
+                    *r.status() = "queued".into();
+                    *r.error() = None;
                 }
                 wake
             });
             if woke {
-                d.changed(true);
+                j.changed(true);
             }
         }
         self.pump();
@@ -625,9 +1105,9 @@ impl Manager {
 
     pub fn stop_queue(&self) {
         self.queue_running.store(false, Ordering::SeqCst);
-        for d in self.files() {
-            if d.with_record(|r| r.queued) {
-                d.pause();
+        for j in self.jobs() {
+            if j.with(|r| *r.queued()) {
+                j.pause();
             }
         }
         self.emitter.emit("queue", self.queue_state());
@@ -642,15 +1122,15 @@ impl Manager {
             return;
         }
         let max = self.shared.setting_u64("maxConcurrent", 3).max(1) as usize;
-        let files = self.files();
-        let running = files.iter().filter(|d| d.active()).count();
+        let jobs = self.jobs();
+        let running = jobs.iter().filter(|j| j.active()).count();
         let mut slots = max.saturating_sub(running);
-        for d in files {
+        for j in jobs {
             if slots == 0 {
                 break;
             }
-            if d.with_record(|r| r.queued && r.status == "queued") {
-                d.start(); // turns "connecting" before it returns, so the count stays right
+            if j.with(|r| *r.queued() && r.status() == "queued") {
+                j.start(); // turns "connecting" before it returns, so the count stays right
                 slots -= 1;
             }
         }
@@ -663,9 +1143,9 @@ impl Manager {
             return;
         }
         let busy = self
-            .files()
+            .jobs()
             .iter()
-            .any(|d| d.with_record(|r| r.queued && matches!(r.status.as_str(), "queued" | "connecting" | "downloading" | "finishing")));
+            .any(|j| j.with(|r| *r.queued() && matches!(r.status().as_str(), "queued" | "connecting" | "downloading" | "finishing")));
         if busy {
             return;
         }
@@ -735,12 +1215,12 @@ impl Manager {
 
     /// Pause everything that is running (waiting up to 3 s), then save.
     pub async fn shutdown(&self) {
-        let active: Vec<Arc<Download>> = self.files().into_iter().filter(|d| d.active()).collect();
-        for d in &active {
-            d.pause();
+        let active: Vec<Job> = self.jobs().into_iter().filter(Job::active).collect();
+        for j in &active {
+            j.pause();
         }
-        for d in &active {
-            d.wait_until_stopped(Duration::from_secs(3)).await;
+        for j in &active {
+            j.wait_until_stopped(Duration::from_secs(3)).await;
         }
         if let Err(e) = self.save_now().await {
             eprintln!("Could not save the store: {e}");
@@ -748,7 +1228,32 @@ impl Manager {
     }
 }
 
-/// How an entry this build can't run yet looks in the list.
+/// folder.jpg: the picture Windows Explorer, Kodi, VLC and others show for a folder of media.
+async fn save_cover(dir: &Path, url: &str) -> Result<(), String> {
+    let file = dir.join("folder.jpg");
+    if file.exists() {
+        return Ok(());
+    }
+    let data = if url.starts_with("data:image/") {
+        let b64 = url.split_once(',').map(|x| x.1).unwrap_or("");
+        base64::engine::general_purpose::STANDARD.decode(b64).map_err(|e| e.to_string())?
+    } else if url.starts_with("https://") {
+        let res = super::http::client().get(url).timeout(Duration::from_secs(15)).send().await.map_err(|e| e.to_string())?;
+        if !res.status().is_success() {
+            return Ok(());
+        }
+        res.bytes().await.map_err(|e| e.to_string())?.to_vec()
+    } else {
+        return Ok(());
+    };
+    // only JPEG bytes belong in a .jpg (YouTube sometimes sends WebP)
+    if data.len() > 100 && data[0] == 0xff && data[1] == 0xd8 {
+        tokio::fs::write(file, data).await.map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// How an entry this build can't run looks in the list.
 fn other_snapshot(v: &Value) -> Value {
     let mut v = v.clone();
     if let Value::Object(o) = &mut v {
@@ -756,12 +1261,7 @@ fn other_snapshot(v: &Value) -> Value {
         o.remove("cookieFile");
         let completed = o.get("status").and_then(Value::as_str) == Some("completed");
         let size = o.get("size").and_then(Value::as_i64).unwrap_or(-1);
-        let done: i64 = o
-            .get("streams")
-            .and_then(Value::as_array)
-            .map(|s| s.iter().filter_map(|st| st.get("done").and_then(Value::as_i64)).sum())
-            .unwrap_or(0);
-        o.insert("downloaded".into(), (if completed && size > 0 { size } else { done }).into());
+        o.insert("downloaded".into(), (if completed && size > 0 { size } else { 0 }).into());
         o.insert("speed".into(), 0.into());
         o.insert("eta".into(), (-1).into());
         o.insert("connections".into(), json!([]));

@@ -801,31 +801,36 @@
     async function ensureVideoTools() {
       const st = await api.videoTools();
       const need = [];
+      // Deno (the Tauri build): the JavaScript runtime yt-dlp needs for YouTube
+      const noRuntime = !!st.ytdlp.runtime && !st.ytdlp.runtime.installed;
       if (!st.ytdlp.installed) need.push('ytdlp');
+      else if (noRuntime) need.push('deno');
       if (!st.ffmpeg.installed && st.ffmpeg.canInstall) need.push('ffmpeg');
       if (!need.length && !st.installing) return st;
-      return videoSetupDialog(need, st.installing);
+      return videoSetupDialog(need, st.installing, noRuntime);
     }
 
-    const TOOL_MB = { ytdlp: 23, ffmpeg: 80 };
+    const TOOL_MB = { ytdlp: 23, deno: 41, ffmpeg: 80 };
+    const TOOL_NAME = { ytdlp: 'yt-dlp', deno: 'Deno', ffmpeg: 'ffmpeg' };
     function toolProgressText(p) {
       if (!p) return '';
       const pct = p.total ? ` ${Math.floor((p.received / p.total) * 100)}%` : '';
       const of = p.of > 1 ? ` (${p.step} of ${p.of})` : '';
-      if (p.phase === 'verify') return p.name === 'yt-dlp' ? `Checking yt-dlp's signature${of}…` : `Checking ffmpeg's checksum${of}…`;
-      if (p.phase === 'extract') return `Unpacking ffmpeg${of}…`;
+      if (p.phase === 'verify') return p.name === 'yt-dlp' ? `Checking yt-dlp's signature${of}…` : `Checking ${p.name || 'ffmpeg'}'s checksum${of}…`;
+      if (p.phase === 'extract') return `Unpacking ${p.name || 'ffmpeg'}${of}…`;
       return `Downloading ${p.name || 'helpers'}${of}…${pct}`;
     }
 
-    function videoSetupDialog(need, running) {
+    function videoSetupDialog(need, running, noRuntime = false) {
       return new Promise((resolve) => {
         let result = null;
         const item = (ic, name, text) => h('div', { class: 'vs-item' }, h('span', { class: 'vs-ic' }, icon(ic)), h('div', null, h('b', null, name), h('span', null, text)));
-        const mb = need.reduce((a, n) => a + TOOL_MB[n], 0);
+        const withDeno = need.includes('deno') || (noRuntime && need.includes('ytdlp'));
+        const mb = need.reduce((a, n) => a + TOOL_MB[n], 0) + (noRuntime && need.includes('ytdlp') && !need.includes('deno') ? TOOL_MB.deno : 0);
         const bar = h('div', { class: 'pbar vs-bar', hidden: true }, h('i'), h('span'));
         const line = h('div', { class: 'vs-line', hidden: true });
         const err = h('div', { class: 'err-note', hidden: true });
-        const getBtn = btn(need.length ? `Get ${need.length > 1 ? 'them' : need[0] === 'ytdlp' ? 'yt-dlp' : 'ffmpeg'}` : 'Continue', { kind: 'primary', icon: 'i-down' });
+        const getBtn = btn(need.length ? `Get ${need.length > 1 || withDeno && need[0] !== 'deno' ? 'them' : TOOL_NAME[need[0]]}` : 'Continue', { kind: 'primary', icon: 'i-down' });
         const showProgress = (p) => {
           bar.hidden = line.hidden = false;
           bar.firstChild.style.width = (p?.total ? (p.received / p.total) * 100 : 0) + '%';
@@ -834,7 +839,7 @@
         const off = api.on('video-tools', (p) => { if (p) showProgress(p); });
         const install = async () => {
           getBtn.disabled = true; err.hidden = true;
-          showProgress({ phase: 'download', step: 1, of: need.length, name: need[0] === 'ytdlp' ? 'yt-dlp' : 'ffmpeg' });
+          showProgress({ phase: 'download', step: 1, of: need.length, name: TOOL_NAME[need[0]] });
           try {
             const st = running ? await waitForInstall() : await api.videoInstall(need);
             result = st;
@@ -856,11 +861,12 @@
           title: 'Get ready for video downloads', icon: 't-video', width: 520, className: 'vs-dialog',
           body: [
             h('div', { class: 'vs-lead' }, h('b', null, 'Download videos from YouTube and 1,000+ sites'),
-              h('span', null, 'Two free helpers make it work. Volt gets them once, and saving a video is then one click away.')),
+              h('span', null, `${withDeno ? 'Free helpers make' : 'Two free helpers make'} it work. Volt gets them once, and saving a video is then one click away.`)),
             h('div', { class: 'vs-items' },
               item('i-play', 'yt-dlp: finds the video', 'Reads a page and lists every quality the site offers, up to 4K, from YouTube, Vimeo and over a thousand other sites.'),
+              withDeno ? item('i-gear', 'Deno: reads YouTube’s player', 'yt-dlp needs a JavaScript runtime to work out YouTube’s video links. Deno runs only that code, in its sandbox.') : '',
               item('i-merge', 'ffmpeg: joins picture and sound', 'Sites send their best quality as separate video and audio. ffmpeg puts them together into one file that plays anywhere.'),
-              item('i-shield', 'Free, official and checked', `Both are open source. Volt downloads them from their official releases and checks each file before it runs: yt-dlp against its developers' signing key, ffmpeg against its release checksums.${mb ? ` About ${mb} MB, once.` : ''}`)),
+              item('i-shield', 'Free, official and checked', `All are open source. Volt downloads them from their official releases and checks each file before it runs: yt-dlp against its developers' signing key, the others against their release checksums.${mb ? ` About ${mb} MB, once.` : ''}`)),
             bar, line, err,
           ],
           footer: [h('span', { class: 'sp' }), btn('Not now', { onclick: () => m.close() }), getBtn],
@@ -1345,10 +1351,12 @@
               box.replaceChildren(
                 row('yt-dlp', st.ytdlp.installed ? `Version ${st.ytdlp.version || 'unknown'}. Video sites change often: update when a video stops working.` : 'Not installed. Reads video pages on YouTube and over a thousand other sites.',
                   btn(st.ytdlp.installed ? 'Update' : 'Install', { disabled: busy, onclick: run(['ytdlp']) })),
+                st.ytdlp.runtime ? row('Deno', st.ytdlp.runtime.installed ? `Version ${st.ytdlp.runtime.version || 'unknown'}${st.ytdlp.runtime.own ? '' : ' (your system’s)'}. Runs YouTube’s player code for yt-dlp.` : 'Not installed. yt-dlp needs it for YouTube.',
+                  btn(st.ytdlp.runtime.own ? 'Update' : 'Install', { disabled: busy, onclick: run(['deno']) })) : '',
                 row('ffmpeg', st.ffmpeg.installed ? `Version ${String(st.ffmpeg.version || 'unknown').slice(0, 24)}${st.ffmpeg.system ? ' (your system’s)' : ''}. Joins video and audio, converts to MP3.` : st.ffmpeg.canInstall ? 'Not installed. Needed for HD qualities and MP3.' : 'Not found. Install it with your package manager for HD qualities and MP3.',
                   st.ffmpeg.canInstall ? btn(st.ffmpeg.installed ? 'Update' : 'Install', { disabled: busy, onclick: run(['ffmpeg']) }) : h('span')),
                 line,
-                h('div', { class: 'hint-note' }, icon('i-info'), h('span', null, 'Volt keeps these in its own folder. yt-dlp is checked against its developers’ signing key and ffmpeg against its release checksums before either runs.')));
+                h('div', { class: 'hint-note' }, icon('i-info'), h('span', null, 'Volt keeps these in its own folder. yt-dlp is checked against its developers’ signing key, the others against their release checksums, before any of them runs.')));
             };
             const off = api.on('video-tools', (p) => { if (!box.isConnected) return off(); line.textContent = toolProgressText(p); });
             draw();

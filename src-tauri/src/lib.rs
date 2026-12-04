@@ -1,18 +1,18 @@
 //! Volt on Tauri 2: windows, commands and events around the Rust engine.
 //!
-//! Stages 1 to 3 of the migration (docs/tauri-migration.md): the main and progress windows,
+//! Stages 1 to 4 of the migration (docs/tauri-migration.md): the main and progress windows,
 //! regular downloads, the main queue and its scheduler, the browser bridge, the tray, a single
-//! instance (`Volt.exe <url>`), the clipboard watcher and taskbar progress. Video, the updater
-//! and the installer upgrade path come in later stages; their commands answer with a short
-//! "not yet" error meanwhile.
+//! instance (`Volt.exe <url>`), the clipboard watcher, taskbar progress and video pages
+//! (yt-dlp). The updater and the installer upgrade path come in stage 5.
 
 pub mod bridge;
 pub mod desktop;
 pub mod engine;
+pub mod video;
 
 use bridge::{Bridge, BridgeAdd, BridgeHandler, BridgeVideo};
 use desktop::{Activity, Taskbar};
-use engine::manager::{AddOptions, InspectOptions};
+use engine::manager::{AddOptions, InspectOptions, PlaylistAddOptions, VideoAddOptions};
 use engine::{Emitter, Manager, RetryPolicy};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -28,6 +28,8 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
+use video::cookies::CookieJar;
+use video::tools::VideoTools;
 
 type Res<T> = Result<T, String>;
 
@@ -65,6 +67,8 @@ struct Ui {
     taskbar: Mutex<Option<Taskbar>>,
     #[cfg(windows)]
     awake: Mutex<Option<awake::KeepAwake>>,
+    /// Site cookies the extension sent with a video, by token (the renderer only sees tokens).
+    cookies: CookieJar,
 }
 
 #[derive(Default)]
@@ -413,8 +417,15 @@ impl BridgeHandler for AppBridge {
     }
 
     fn video(&self, video: BridgeVideo) {
-        // The site's cookies are kept for the video's download in stage 4; the dialog opens now.
-        prompt(&self.0, "prompt-video", json!({ "url": video.url, "title": video.title, "media": video.media }));
+        let mut payload = json!({ "url": video.url, "title": video.title, "media": video.media });
+        // the renderer only gets a token for the cookies, never the cookies themselves
+        if !video.cookies.is_empty() {
+            let token = self.0.state::<Ui>().cookies.put(&Value::Array(video.cookies), &site_of(&video.url));
+            if !token.is_empty() {
+                payload["cookieToken"] = token.into();
+            }
+        }
+        prompt(&self.0, "prompt-video", payload);
     }
 }
 
@@ -636,9 +647,124 @@ fn disk_info(m: M, dir: Option<String>) -> Option<Value> {
     }
 }
 
+// ---------------------------------------------------------------------- video pages
+
+type T<'a> = tauri::State<'a, Arc<VideoTools>>;
+
+/// A site's name for messages: its host without "www.".
+fn site_of(url: &str) -> String {
+    url::Url::parse(url).ok().and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string())).unwrap_or_default()
+}
+
 #[tauri::command]
-fn video_tools() -> Value {
-    json!({ "ytdlp": { "installed": false, "version": null }, "ffmpeg": { "installed": false, "version": null, "canInstall": false }, "installing": null })
+async fn video_tools(t: T<'_>, fresh: Option<bool>) -> Res<Value> {
+    Ok(t.status(fresh.unwrap_or(false)).await)
+}
+
+#[tauri::command]
+async fn video_install(t: T<'_>, which: Option<Vec<String>>) -> Res<Value> {
+    let which = which.unwrap_or_else(|| vec!["ytdlp".into(), "ffmpeg".into()]);
+    t.install(&which).await
+}
+
+/// A video's thumbnail as a data: URL (the page only loads local images), or "" if it can't be
+/// had quickly.
+async fn thumbnail_data(url: &str) -> String {
+    use base64::Engine as _;
+    if !url.to_ascii_lowercase().starts_with("https://") {
+        return String::new();
+    }
+    let fetch = async {
+        let r = engine::http::client().get(url).timeout(Duration::from_secs(6)).send().await.ok()?;
+        let kind = r.headers().get("content-type")?.to_str().ok()?.split(';').next()?.trim().to_ascii_lowercase();
+        let ok = ["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"].contains(&kind.as_str());
+        if !r.status().is_success() || !ok {
+            return None;
+        }
+        let bytes = r.bytes().await.ok()?;
+        (bytes.len() <= 3 * 1024 * 1024).then(|| format!("data:{kind};base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)))
+    };
+    fetch.await.unwrap_or_default()
+}
+
+/// What a video page offers. It is read first as a visitor (signed-in requests can get fewer
+/// formats from some sites); if the site wants a sign-in and the browser sent its cookies with
+/// the page, it is read again with them.
+#[tauri::command]
+async fn video_info(app: AppHandle, m: M<'_>, t: T<'_>, url: String, cookie_token: Option<String>) -> Res<Value> {
+    let lower = url.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+        return Err("Enter an address that starts with http:// or https://".into());
+    }
+    let st = t.status(false).await;
+    if st["ytdlp"]["installed"] != true {
+        return Err("yt-dlp is not installed yet.".into());
+    }
+    let has_ffmpeg = st["ffmpeg"]["installed"] == true;
+    let tools = m.tools();
+    let mut info = match video::ytdlp::probe(&tools, &url, has_ffmpeg, None).await {
+        Ok(i) => i,
+        Err(err) => {
+            let jar = cookie_token.filter(|_| err.needs_sign_in).and_then(|tok| app.state::<Ui>().cookies.get(&tok));
+            let Some((cookies, host)) = jar else {
+                return Err(if err.needs_sign_in {
+                    format!("{} If you can watch it in your browser, send it from there with the Download video button so Volt can use your sign-in.", err.message)
+                } else {
+                    err.message
+                });
+            };
+            let mut nonce = [0u8; 6];
+            rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut nonce);
+            let file = m.cookie_dir().join(format!("probe-{}.txt", nonce.iter().map(|b| format!("{b:02x}")).collect::<String>()));
+            video::cookies::write_cookie_file(&file, &cookies).map_err(|e| e.to_string())?;
+            let again = video::ytdlp::probe(&tools, &url, has_ffmpeg, Some(&file)).await;
+            let _ = tokio::fs::remove_file(&file).await;
+            let mut info = again.map_err(|e| {
+                let refused = e.needs_sign_in || regex::Regex::new(r"(?i)\b(401|403)\b|unauthori[sz]ed|forbidden").unwrap().is_match(&e.message);
+                if refused {
+                    let to = if host.is_empty() { String::new() } else { format!(" to {host}") };
+                    format!("The site didn't accept your browser's sign-in{to}. Check that you're signed in and can play the video in your browser, then send it again.")
+                } else {
+                    e.message
+                }
+            })?;
+            info["signedIn"] = if host.is_empty() { true.into() } else { host.into() };
+            info
+        }
+    };
+    let thumb = info["thumbnail"].as_str().unwrap_or_default().to_string();
+    info["thumbnail"] = thumbnail_data(&thumb).await.into();
+    Ok(info)
+}
+
+/// A video found only through the browser's sign-in keeps those cookies for its download.
+fn sign_in(app: &AppHandle, opts: &Value) -> Vec<video::cookies::Cookie> {
+    let signed_in = opts.get("signedIn").is_some_and(|v| !v.is_null() && *v != false && *v != "");
+    let token = opts.get("cookieToken").and_then(Value::as_str).unwrap_or_default();
+    if !signed_in || token.is_empty() {
+        return Vec::new();
+    }
+    app.state::<Ui>().cookies.get(token).map(|c| c.0).unwrap_or_default()
+}
+
+#[tauri::command]
+async fn video_add(app: AppHandle, m: M<'_>, opts: Value) -> Res<Value> {
+    let start = opts.get("start").and_then(Value::as_bool) != Some(false);
+    let queue = opts.get("queue").and_then(Value::as_bool) == Some(true);
+    let mut o: VideoAddOptions = serde_json::from_value(opts.clone()).map_err(|e| e.to_string())?;
+    o.cookies = sign_in(&app, &opts);
+    let s = m.add_video(o)?;
+    if start && !queue {
+        show_progress_window(&app, s["id"].as_str().unwrap_or_default(), false);
+    }
+    Ok(s)
+}
+
+#[tauri::command]
+async fn video_add_playlist(app: AppHandle, m: M<'_>, opts: Value) -> Res<Vec<Value>> {
+    let mut o: PlaylistAddOptions = serde_json::from_value(opts.clone()).map_err(|e| e.to_string())?;
+    o.cookies = sign_in(&app, &opts);
+    m.add_video_playlist(o).await
 }
 
 #[tauri::command]
@@ -789,7 +915,12 @@ pub fn run() {
                 Arc::new(AppEmitter(handle.clone())),
                 RetryPolicy::default(),
             ));
+            let tools_dir = manager.tools().dir;
             app.manage(manager);
+            let progress_app = handle.clone();
+            app.manage(Arc::new(VideoTools::new(tools_dir, move |p| {
+                let _ = progress_app.emit("video-tools", p);
+            })));
             create_main(&handle)?;
             if let Err(e) = create_tray(&handle) {
                 eprintln!("Could not add the tray icon: {e}");
@@ -828,7 +959,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list, settings, set_settings, inspect, add, start, pause, pause_all, remove, remove_completed,
             update, rename, refresh_address, redownload, queue_state, set_queued, start_queue, stop_queue,
-            open_file, open_folder, choose_folder, disk_info, video_tools, not_yet, show_progress, show_main,
+            open_file, open_folder, choose_folder, disk_info, video_tools, video_install, video_info, video_add,
+            video_add_playlist, not_yet, show_progress, show_main,
             main_ready, clipboard, copy, open_external, info, update_state, win, set_title, fit_height
         ])
         .run(tauri::generate_context!())

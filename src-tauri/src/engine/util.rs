@@ -41,7 +41,7 @@ pub fn category_name(id: &str) -> Option<&'static str> {
     CATEGORIES.iter().find(|c| c.id == id).map(|c| c.name)
 }
 
-fn re(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
+pub(crate) fn re(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
     cell.get_or_init(|| Regex::new(pattern).expect("valid regex"))
 }
 
