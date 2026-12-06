@@ -67,6 +67,18 @@ refuses an update without a valid signature.
 - **Subtitles and chapters:** pick a subtitle language (the site's own, or its automatic captions)
   and Volt embeds it in the MP4/MKV, or saves it as a separate `.srt`. Chapters are always
   embedded, so players show them as chapter marks.
+- **Torrents:** magnet links and `.torrent` files, through
+  [librqbit](https://github.com/ikatson/rqbit). Paste a magnet link (or put it in Add URL), drop
+  a `.torrent` file on the window, or use Tasks › **Open torrent file…** (Ctrl+O). `Volt.exe "magnet:?…"` and
+  `Volt.exe file.torrent` work too, and the clipboard watcher offers magnet links. Volt reads the
+  torrent first and lists its files, so you can tick only the ones you want, then the torrent runs
+  as a normal row: pause, resume (Volt checks what is already on disk and carries on from there),
+  queue, the global speed limit and a per-torrent one. The progress window shows each file as a
+  band, plus peers and upload speed. A torrent with several files goes in a folder of its own.
+  Volt keeps a copy of each `.torrent` in `%APPDATA%\Volt Download Manager\torrents` and stops
+  sharing a torrent once it has finished (no seeding afterwards). Volt downloads from peers only,
+  not from HTTP web seeds, so a torrent with few peers that leans on web seeds (such as the
+  Internet Archive's) is slow.
 - **Updates itself** from this repo's GitHub Releases: a new version downloads in the background,
   and Volt offers **Restart now** (or installs it the next time it quits). Downloads that were
   running pick up again after the restart. Help › Check for updates, or switch it off in
@@ -125,6 +137,7 @@ ordinary web pages can't push downloads into it.
 | | |
 |---|---|
 | Ctrl+N | Add URL |
+| Ctrl+O | Open torrent file |
 | Ctrl+V | Paste link(s) from the clipboard |
 | Ctrl+B | Batch download from the clipboard |
 | Ctrl+F | Search |
@@ -199,6 +212,8 @@ src-tauri/src/engine/     download engine: segments, dynamic splitting, retries,
 src-tauri/src/bridge.rs   local endpoint for the browser extension
 src-tauri/src/video/      video pages: yt-dlp, ffmpeg and Deno install (tools.rs), signature check
                           (pgp.rs), downloads (download.rs, ytdlp.rs), browser cookies (cookies.rs)
+src-tauri/src/torrent/    torrents on librqbit: the session and reading a torrent's files (mod.rs),
+                          one torrent download (download.rs)
 src-tauri/src/updater.rs  updates from GitHub Releases
 src-tauri/nsis/hooks.nsh  installer: the upgrade from 0.3
 src/renderer/             UI (vanilla JS, no framework): main window and progress window;
@@ -227,12 +242,17 @@ The Rust tests run real downloads against a local HTTP server. They check:
   YouTube format data, progress parsing, playlists, album tags and the `.m3u8`, the cookie file
   and subtitle options
 - the updater's error messages
+- torrents: saving and loading a torrent row, deleting one, and (with
+  `cargo test --test torrent -- --ignored`, which needs the internet) a real download of Debian's
+  installer with a pause and resume, then reading the same torrent from its magnet link
+  (`VOLT_TORRENT_FULL=1` downloads the whole image)
 
 `npm test` runs the 0.3 (Node) engine's tests and the update feed script's.
 
 ## Not yet
 
-These aren't built yet: torrents, whole-channel downloads, proxy settings, code signing (so
+These aren't built yet: seeding a torrent after it finishes, making Volt the app that opens
+`.torrent` files and magnet links in Windows, whole-channel downloads, proxy settings, code signing (so
 SmartScreen warns on first install), a checksum check, snap layouts on the maximize button, Linux
 and `.msi` builds (0.3 had them), and a signed Firefox `.xpi` (the extension loads in Firefox, but
 a permanent install needs it signed through addons.mozilla.org).

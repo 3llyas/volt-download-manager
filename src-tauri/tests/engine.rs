@@ -297,7 +297,7 @@ async fn the_store_keeps_what_this_build_cannot_run() {
         "id": "file1", "url": "https://files.test/x.zip", "filename": "x.zip", "dir": dir.to_string_lossy(),
         "status": "downloading", "size": 10, "segments": [{ "start": 0, "end": 9, "pos": 4 }], "someFutureField": 7
     });
-    let other = json!({ "id": "tor1", "kind": "torrent", "magnet": "magnet:?xt=urn:btih:0", "status": "paused" });
+    let other = json!({ "id": "ftp1", "kind": "ftp", "url": "ftp://files.test/x.iso", "status": "paused" });
     let store = json!({ "version": 1, "settings": { "theme": "dark", "futureSetting": { "a": 1 } }, "downloads": [video, file, other] });
     std::fs::write(dir.join("store.json"), serde_json::to_vec(&store).unwrap()).unwrap();
 
@@ -309,7 +309,7 @@ async fn the_store_keeps_what_this_build_cannot_run() {
     assert!(m.video("vid1").is_some());
     assert_eq!(list[1]["status"], "paused", "a download that was running comes back paused");
     assert_eq!(list[1]["downloaded"], 4);
-    assert!(m.start(&["tor1".into()]).is_err(), "an unknown kind can't run");
+    assert!(m.start(&["ftp1".into()]).is_err(), "an unknown kind can't run");
     m.set_settings(&json!({ "maxConnections": 4 }));
     m.shutdown().await;
 
