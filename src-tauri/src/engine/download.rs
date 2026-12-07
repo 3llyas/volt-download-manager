@@ -56,6 +56,40 @@ impl Segment {
     }
 }
 
+/// Why a connection stopped. `dead_link`: the server says the address no longer works (an
+/// expired link, usually), so asking again won't help.
+struct SegErr {
+    msg: String,
+    dead_link: bool,
+}
+
+impl From<String> for SegErr {
+    fn from(msg: String) -> Self {
+        SegErr { msg, dead_link: false }
+    }
+}
+
+impl From<&str> for SegErr {
+    fn from(msg: &str) -> Self {
+        msg.to_string().into()
+    }
+}
+
+/// The answers that mean the address itself has stopped working, rather than a busy server.
+fn is_dead_link(code: u16) -> bool {
+    matches!(code, 401 | 403 | 404 | 410)
+}
+
+fn dead_link_message(code: u16) -> String {
+    let what = match code {
+        401 => "The server now asks for a login (401)",
+        403 => "The server refused access (403)",
+        404 => "File not found on server (404)",
+        _ => "The file is gone from the server (410)",
+    };
+    format!("{what}. The link may have expired: use Refresh address to paste a new one, and Volt keeps what it has downloaded.")
+}
+
 fn neg1() -> i64 {
     -1
 }
@@ -506,8 +540,18 @@ impl Download {
                 }
                 if !resumable {
                     self.remove_conn(conn);
-                    return self.fail(err).await;
+                    return self.fail(err.msg).await;
                 }
+                if err.dead_link {
+                    // Retrying an expired link only hangs the download for minutes. Drop out at
+                    // once: connections still receiving data finish what they have open, any
+                    // piece left over meets the same answer, and the last one out reports it.
+                    if self.remove_conn(conn) > 0 {
+                        return;
+                    }
+                    return self.fail(err.msg).await;
+                }
+                let err = err.msg;
                 retries += 1;
                 if retries > MAX_SEGMENT_RETRIES {
                     // Other connections are still alive: drop only this one (as IDM does). Its
@@ -546,7 +590,7 @@ impl Download {
     }
 
     /// Download one segment until it is done, the connection drops, or the download stops.
-    async fn fetch_segment(&self, seg: u64, cancel: &CancellationToken, retries: &mut u32) -> Result<(), String> {
+    async fn fetch_segment(&self, seg: u64, cancel: &CancellationToken, retries: &mut u32) -> Result<(), SegErr> {
         let (url, referrer, cookies, ua, resumable, range, file) = {
             let mut st = self.lock();
             let resumable = st.rec.resumable == Some(true);
@@ -571,8 +615,11 @@ impl Download {
                 .map_err(|e| describe_error(&e))?,
         };
         let code = res.status().as_u16();
+        if is_dead_link(code) {
+            return Err(SegErr { msg: dead_link_message(code), dead_link: true });
+        }
         if code >= 400 {
-            return Err(describe_http_error(code));
+            return Err(describe_http_error(code).into());
         }
         if resumable && code != 206 {
             return Err("Server stopped honoring resume requests".into());
@@ -610,7 +657,7 @@ impl Download {
                 }
                 Ok(Some(Err(e))) => {
                     self.flush(seg, &file, &mut buf, retries).await?;
-                    return Err(describe_error(&e));
+                    return Err(describe_error(&e).into());
                 }
                 Ok(Some(Ok(bytes))) => {
                     // Another connection may have taken the end of this segment meanwhile.

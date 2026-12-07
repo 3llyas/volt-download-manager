@@ -32,6 +32,26 @@
 
   const safe = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message, { kind: 'error' }); } };
 
+  // Swap an expired link for a fresh one (both windows). A download that failed on the old link
+  // starts again straight away.
+  function refreshDialog(i) {
+    const input = h('input', { class: 'input mono', placeholder: 'Paste the new link', autofocus: true, spellcheck: 'false' });
+    const go = async () => {
+      try {
+        await api.refreshAddress(i.id, input.value.trim());
+        m.close();
+        if (i.status === 'error') await api.start([i.id]);
+        toast('Address updated — progress kept', { kind: 'success' });
+      } catch (e) { toast(e.message, { kind: 'error' }); }
+    };
+    const m = modal({
+      title: 'Refresh download address', icon: 'i-redo', width: 540,
+      body: [h('p', null, 'If the link has expired, open the download page again in your browser, copy the fresh link and paste it here. Volt keeps what it has already downloaded.'),
+        field('Current address', h('div', { class: 'code', style: { overflowWrap: 'anywhere' } }, i.url)), field('New address', input)],
+      footer: [h('span', { class: 'sp' }), btn('Cancel', { onclick: () => m.close() }), btn('Update address', { kind: 'primary', onclick: go })],
+    });
+  }
+
   if (view === 'progress') return ProgressView(params.get('id'));
   return MainView();
 
@@ -499,7 +519,7 @@
         canStart ? { label: 'Resume download', icon: 'i-play', action: () => act('start') } : null,
         canStop ? { label: 'Stop download', icon: 'i-pause', action: () => act('pause') } : null,
         one && one.status === 'completed' ? { label: 'Redownload', icon: 'i-redo', action: safe(() => api.redownload(one.id)) } : null,
-        one && one.status !== 'completed' && !one.kind?.match(/^(video|torrent)$/) ? { label: 'Refresh download address…', icon: 'i-redo', action: () => refreshDialog(one.id) } : null,
+        one && one.status !== 'completed' && !one.kind?.match(/^(video|torrent)$/) ? { label: 'Refresh download address…', icon: 'i-redo', action: () => refreshDialog(one) } : null,
         sel.some((i) => i.status !== 'completed') ? (sel.every((i) => i.queued)
           ? { label: 'Remove from queue', icon: 'i-q-stop', action: () => api.setQueued(sel.map((i) => i.id), false) }
           : { label: 'Add to queue', icon: 'i-q-start', action: () => api.setQueued(sel.map((i) => i.id), true) }) : null,
@@ -1327,20 +1347,6 @@
       setTimeout(() => { const dot = i.filename.lastIndexOf('.'); input.setSelectionRange(0, dot > 0 ? dot : i.filename.length); }, 40);
     }
 
-    function refreshDialog(id) {
-      const i = items.get(id);
-      const input = h('input', { class: 'input mono', placeholder: 'Paste the new link', autofocus: true, spellcheck: 'false' });
-      const go = async () => {
-        try { await api.refreshAddress(id, input.value.trim()); m.close(); toast('Address updated — progress kept', { kind: 'success' }); } catch (e) { toast(e.message, { kind: 'error' }); }
-      };
-      const m = modal({
-        title: 'Refresh download address', icon: 'i-redo', width: 540,
-        body: [h('p', null, 'If the link has expired, open the download page again in your browser, copy the fresh link and paste it here. Volt keeps what it has already downloaded.'),
-          field('Current address', h('div', { class: 'code', style: { overflowWrap: 'anywhere' } }, i.url)), field('New address', input)],
-        footer: [h('span', { class: 'sp' }), btn('Cancel', { onclick: () => m.close() }), btn('Update address', { kind: 'primary', onclick: go })],
-      });
-    }
-
     function propertiesDialog(id) {
       const i = items.get(id);
       const plain = i.kind !== 'video' && i.kind !== 'torrent'; // a file over HTTP
@@ -1374,7 +1380,7 @@
             field('Speed limit', h('div', { class: 'input-row' }, limit, h('span', { class: 'unit' }, 'KB/s (0 = none)')))),
         ],
         footer: [
-          i.status !== 'completed' && plain ? btn('Refresh address…', { icon: 'i-redo', onclick: () => { m.close(); refreshDialog(id); } }) : '',
+          i.status !== 'completed' && plain ? btn('Refresh address…', { icon: 'i-redo', onclick: () => { m.close(); refreshDialog(i); } }) : '',
           h('span', { class: 'sp' }), btn('Cancel', { onclick: () => m.close() }),
           btn('Save', { kind: 'primary', onclick: async () => { await safe(api.update)(id, { description: desc.value, ...(plain ? { maxConnections: +conns.value } : {}), speedLimit: +limit.value }); m.close(); } }),
         ],
@@ -1765,6 +1771,8 @@
       buttons.replaceChildren(
         btn(details ? 'Hide details' : 'Show details', { icon: details ? 'i-chev-down' : 'i-chev', onclick: () => { details = !details; store.set('pw-details', details); detailsEl.hidden = !details; renderButtons(); fit(); } }),
         h('span', { class: 'sp' }),
+        // an expired link fails the same way every time: offer a new one first
+        st === 'error' && item.kind !== 'video' && item.kind !== 'torrent' ? btn('Refresh address…', { onclick: () => refreshDialog(item) }) : '',
         st === 'error' ? btn('Retry', { kind: 'primary', icon: 'i-redo', onclick: () => safe(api.start)([id]) })
           : isRunning() ? btn('Pause', { icon: 'i-pause', onclick: () => safe(api.pause)([id]) })
             : btn('Resume', { kind: 'primary', icon: 'i-play', onclick: () => safe(api.start)([id]) }),
