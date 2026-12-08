@@ -1863,8 +1863,10 @@
       const next = list.find((i) => i.id === id);
       if (!next) return;
       const finished = next.status === 'completed' && item.status !== 'completed';
+      const newAddress = next.url !== item.url; // Refresh address: the header shows the link
       item = next;
       render();
+      if (newAddress && item.status !== 'completed') renderPage();
       if (finished && openWhenDone) api.openFile(id);
     });
     api.on('removed', (ids) => { if (ids.includes(id)) api.win('close'); });
