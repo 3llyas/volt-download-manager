@@ -24,6 +24,35 @@ pub fn url_from_argv<S: AsRef<str>>(argv: &[S]) -> Option<String> {
     args.into_iter().find(|a| is_web_url(a)).map(str::to_string)
 }
 
+/// A torrent handed to Volt on its command line.
+#[derive(Debug, PartialEq)]
+pub enum TorrentArg {
+    Magnet(String),
+    /// A .torrent file (opened with Volt from Explorer).
+    File(String),
+}
+
+fn is_magnet(a: &str) -> bool {
+    strip_prefix_ci(a.trim(), "magnet:?").is_some_and(|r| !r.is_empty())
+}
+
+/// `Volt.exe "magnet:?xt=…"` or `Volt.exe C:\path\to\file.torrent`.
+pub fn torrent_from_argv<S: AsRef<str>>(argv: &[S]) -> Option<TorrentArg> {
+    let args: Vec<&str> = argv.iter().skip(1).map(AsRef::as_ref).collect();
+    if let Some(m) = args.iter().find(|a| is_magnet(a)) {
+        return Some(TorrentArg::Magnet(m.trim().to_string()));
+    }
+    args.into_iter()
+        .find(|a| !a.starts_with('-') && a.len() > 8 && a[a.len() - 8..].eq_ignore_ascii_case(".torrent"))
+        .map(|a| TorrentArg::File(a.to_string()))
+}
+
+/// Copied text that is one magnet link (the clipboard watcher offers it).
+pub fn clipboard_magnet(text: &str) -> Option<String> {
+    let t = text.trim();
+    (is_magnet(t) && !t.chars().any(char::is_whitespace)).then(|| t.to_string())
+}
+
 /// The file extension of a link's path, lower-cased ("" if it has none), as Node's
 /// `path.extname(new URL(text).pathname)` gives it.
 fn link_extension(link: &str) -> Option<String> {
@@ -106,6 +135,23 @@ mod tests {
         assert_eq!(url_from_argv(&["Volt.exe", "--add", "ftp://x.y/c"]), None);
         assert_eq!(url_from_argv(&["Volt.exe", "file:///C:/x.zip", "javascript:alert(1)"]), None);
         assert_eq!(url_from_argv::<&str>(&[]), None);
+    }
+
+    #[test]
+    fn finds_a_torrent_on_the_command_line() {
+        let m = "magnet:?xt=urn:btih:cab507494d02ebb1178b38f2e9d7be299c86b862";
+        assert_eq!(torrent_from_argv(&["Volt.exe", m]), Some(TorrentArg::Magnet(m.into())));
+        assert_eq!(torrent_from_argv(&["Volt.exe", "C:\\Users\\me\\Downloads\\Ubuntu.TORRENT"]), Some(TorrentArg::File("C:\\Users\\me\\Downloads\\Ubuntu.TORRENT".into())));
+        assert_eq!(torrent_from_argv(&["Volt.exe", "https://x.y/a.zip"]), None);
+        assert_eq!(torrent_from_argv(&["C:\\x\\a.torrent"]), None, "the first argument is Volt itself");
+        assert_eq!(torrent_from_argv(&["Volt.exe", "magnet:?"]), None);
+    }
+
+    #[test]
+    fn the_clipboard_watcher_offers_magnet_links() {
+        assert_eq!(clipboard_magnet("  magnet:?xt=urn:btih:abc&dn=x \n").as_deref(), Some("magnet:?xt=urn:btih:abc&dn=x"));
+        assert_eq!(clipboard_magnet("see magnet:?xt=urn:btih:abc"), None);
+        assert_eq!(clipboard_magnet("https://x.y/a.torrent"), None);
     }
 
     #[test]

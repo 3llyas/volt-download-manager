@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use volt_lib::engine::manager::{AddOptions, InspectOptions};
@@ -46,6 +46,14 @@ struct ServerOpts {
     refuse_from: Option<usize>,
     refuse_count: usize,
     chunk_delay_ms: u64,
+    /// Once set, the link has "expired": open transfers are cut and every request gets a 404.
+    expired: Option<Arc<AtomicBool>>,
+}
+
+impl ServerOpts {
+    fn is_expired(&self) -> bool {
+        self.expired.as_ref().is_some_and(|e| e.load(Ordering::SeqCst))
+    }
 }
 
 /// A Range-capable server that streams in 64 KB chunks and can drop or refuse connections.
@@ -86,7 +94,7 @@ fn handle(mut stream: TcpStream, o: &ServerOpts, refused: &AtomicUsize) -> std::
     if path.starts_with("/redirect") {
         return stream.write_all(b"HTTP/1.1 302 Found\r\nLocation: /file.bin\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     }
-    if path.starts_with("/missing") {
+    if path.starts_with("/missing") || o.is_expired() {
         return stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     }
     let (mut start, mut end, mut code) = (0, SIZE - 1, 200);
@@ -118,6 +126,9 @@ fn handle(mut stream: TcpStream, o: &ServerOpts, refused: &AtomicUsize) -> std::
     let (mut pos, mut sent) = (start, 0usize);
     let mut seed = (start as u64) | 1;
     while pos <= end {
+        if o.is_expired() {
+            return stream.shutdown(std::net::Shutdown::Both);
+        }
         let n = (64 * 1024).min(end - pos + 1);
         if o.flaky && sent > 2 * 1024 * 1024 {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -267,6 +278,34 @@ async fn a_404_surfaces_a_readable_error() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_link_that_expires_midway_fails_at_once_and_a_new_address_finishes_it() {
+    // With the default retry policy, retrying the 404 on every connection would take a minute
+    // or more; the download must give up within seconds and keep what it has.
+    let expired = Arc::new(AtomicBool::new(false));
+    let base = serve(ServerOpts { chunk_delay_ms: 200, expired: Some(expired.clone()), ..Default::default() });
+    let (m, _, _tmp) = new_manager().await;
+    let id = add(&m, format!("{base}/file.bin?token=old"), "x.bin");
+    wait_until(30, "some data", || m.get(&id).unwrap().record().downloaded() > 1024 * 1024).await;
+    expired.store(true, Ordering::SeqCst);
+    let at = Instant::now();
+    let rec = wait_for(&m, &id, "error", 10).await;
+    assert!(at.elapsed() < Duration::from_secs(5), "gave up after {:?}", at.elapsed());
+    let err = rec.error.clone().unwrap_or_default();
+    assert!(err.contains("404") && err.contains("Refresh address"), "{err}");
+    let kept = rec.downloaded();
+    assert!(kept > 0 && (kept as usize) < SIZE, "partial progress is kept: {kept}");
+
+    // a fresh link to the same file carries on from there
+    let fresh = serve(ServerOpts::default());
+    m.refresh_address(&id, format!("{fresh}/file.bin?token=new")).await.unwrap();
+    assert!(m.get(&id).unwrap().record().downloaded() >= kept);
+    m.start(&[id.clone()]).unwrap();
+    let rec = wait_for(&m, &id, "completed", 30).await;
+    assert_eq!(sha_file(&rec.final_path()), sha(body()));
+    m.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_remembered_category_folder_wins_and_forgetting_it_restores_the_default() {
     let (m, dir, _tmp) = new_manager().await;
     m.set_settings(&json!({ "useCategoryFolders": true }));
@@ -297,7 +336,7 @@ async fn the_store_keeps_what_this_build_cannot_run() {
         "id": "file1", "url": "https://files.test/x.zip", "filename": "x.zip", "dir": dir.to_string_lossy(),
         "status": "downloading", "size": 10, "segments": [{ "start": 0, "end": 9, "pos": 4 }], "someFutureField": 7
     });
-    let other = json!({ "id": "tor1", "kind": "torrent", "magnet": "magnet:?xt=urn:btih:0", "status": "paused" });
+    let other = json!({ "id": "ftp1", "kind": "ftp", "url": "ftp://files.test/x.iso", "status": "paused" });
     let store = json!({ "version": 1, "settings": { "theme": "dark", "futureSetting": { "a": 1 } }, "downloads": [video, file, other] });
     std::fs::write(dir.join("store.json"), serde_json::to_vec(&store).unwrap()).unwrap();
 
@@ -309,7 +348,7 @@ async fn the_store_keeps_what_this_build_cannot_run() {
     assert!(m.video("vid1").is_some());
     assert_eq!(list[1]["status"], "paused", "a download that was running comes back paused");
     assert_eq!(list[1]["downloaded"], 4);
-    assert!(m.start(&["tor1".into()]).is_err(), "an unknown kind can't run");
+    assert!(m.start(&["ftp1".into()]).is_err(), "an unknown kind can't run");
     m.set_settings(&json!({ "maxConnections": 4 }));
     m.shutdown().await;
 

@@ -8,12 +8,13 @@
 pub mod bridge;
 pub mod desktop;
 pub mod engine;
+pub mod torrent;
 pub mod updater;
 pub mod video;
 
 use bridge::{Bridge, BridgeAdd, BridgeHandler, BridgeVideo};
 use desktop::{Activity, Taskbar};
-use engine::manager::{AddOptions, InspectOptions, PlaylistAddOptions, VideoAddOptions};
+use engine::manager::{AddOptions, InspectOptions, PlaylistAddOptions, TorrentAddOptions, VideoAddOptions};
 use engine::{Emitter, Manager, RetryPolicy};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -270,6 +271,17 @@ fn prompt(app: &AppHandle, event: &str, payload: Value) {
     }
 }
 
+/// Open the torrent dialog for a magnet link or .torrent file on the command line. False if
+/// there is none.
+fn prompt_torrent_from_argv(app: &AppHandle, argv: &[String]) -> bool {
+    match desktop::torrent_from_argv(argv) {
+        Some(desktop::TorrentArg::Magnet(m)) => prompt(app, "prompt-torrent", json!({ "magnet": m })),
+        Some(desktop::TorrentArg::File(p)) => prompt(app, "prompt-torrent", json!({ "path": p })),
+        None => return false,
+    }
+    true
+}
+
 // ---------------------------------------------------------------------- tray and status
 
 fn create_tray(app: &AppHandle) -> tauri::Result<()> {
@@ -507,6 +519,10 @@ async fn watch_clipboard(app: AppHandle) {
             continue;
         }
         last = text;
+        if let Some(magnet) = desktop::clipboard_magnet(&last) {
+            prompt(&app, "prompt-torrent", json!({ "magnet": magnet, "source": "clipboard" }));
+            continue;
+        }
         let exts = setting(&app, "captureExtensions");
         if let Some(url) = desktop::clipboard_link(&last, exts.as_str().unwrap_or("")) {
             prompt(&app, "prompt-add", json!({ "url": url, "source": "clipboard" }));
@@ -807,6 +823,39 @@ async fn video_add_playlist(app: AppHandle, m: M<'_>, opts: Value) -> Res<Vec<Va
     m.add_video_playlist(o).await
 }
 
+// ---------------------------------------------------------------------- torrents
+
+/// A torrent's name and files, for the torrent dialog: `{ magnet }`, `{ url }` (a .torrent on
+/// the web) or `{ path }` (a .torrent on disk). A magnet link has to find peers first.
+#[tauri::command]
+async fn torrent_info(m: M<'_>, opts: torrent::InfoOptions) -> Res<Value> {
+    let mut v = torrent::info(m.data_dir(), &m.settings(), opts).await?;
+    let category = v["category"].as_str().unwrap_or("general").to_string();
+    v["dir"] = m.folder_for(&category).into();
+    Ok(v)
+}
+
+#[tauri::command]
+async fn torrent_add(app: AppHandle, m: M<'_>, opts: TorrentAddOptions) -> Res<Value> {
+    let show = opts.start != Some(false) && !opts.queue;
+    let s = m.add_torrent(opts).await?;
+    if show {
+        show_progress_window(&app, s["id"].as_str().unwrap_or_default(), false);
+    }
+    Ok(s)
+}
+
+#[tauri::command]
+async fn choose_torrent_file(window: WebviewWindow) -> Res<Option<String>> {
+    let dialog = window.dialog().file().set_parent(&window).add_filter("Torrent files", &["torrent"]);
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    dialog.pick_file(move |p| {
+        let _ = tx.send(p);
+    });
+    let picked = rx.await.map_err(|e| e.to_string())?;
+    Ok(picked.and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()))
+}
+
 #[tauri::command]
 async fn show_progress(app: AppHandle, id: String) {
     show_progress_window(&app, &id, true)
@@ -1007,9 +1056,11 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
-                match desktop::url_from_argv(&argv) {
-                    Some(url) => prompt(&app, "prompt-add", json!({ "url": url })),
-                    None => show_main_window(&app),
+                if !prompt_torrent_from_argv(&app, &argv) {
+                    match desktop::url_from_argv(&argv) {
+                        Some(url) => prompt(&app, "prompt-add", json!({ "url": url })),
+                        None => show_main_window(&app),
+                    }
                 }
             });
         }))
@@ -1050,8 +1101,10 @@ pub fn run() {
             tauri::async_runtime::spawn(restart_bridge(handle.clone()));
             tauri::async_runtime::spawn(watch_clipboard(handle.clone()));
             let argv: Vec<String> = std::env::args().collect();
-            if let Some(url) = desktop::url_from_argv(&argv) {
-                prompt(&handle, "prompt-add", json!({ "url": url }));
+            if !prompt_torrent_from_argv(&handle, &argv) {
+                if let Some(url) = desktop::url_from_argv(&argv) {
+                    prompt(&handle, "prompt-add", json!({ "url": url }));
+                }
             }
             Ok(())
         })
@@ -1082,7 +1135,8 @@ pub fn run() {
             list, settings, set_settings, inspect, add, start, pause, pause_all, remove, remove_completed,
             update, rename, refresh_address, redownload, queue_state, set_queued, start_queue, stop_queue,
             open_file, open_folder, choose_folder, disk_info, video_tools, video_install, video_info, video_add,
-            video_add_playlist, show_progress, show_main, main_ready, clipboard, copy, open_external,
+            video_add_playlist, torrent_info, torrent_add, choose_torrent_file, show_progress, show_main, main_ready,
+            clipboard, copy, open_external,
             open_extension_folder, info, update_state, update_check, update_install, win, set_title, fit_height
         ])
         .run(tauri::generate_context!())

@@ -41,6 +41,7 @@ const UI = (() => {
     const el = h('div', { class: 'menu', role: 'menu' });
     const buttons = [];
     for (const it of items) {
+      if (!it) continue; // an item this build leaves out
       if (it === 'sep') { el.append(h('div', { class: 'menu-sep', role: 'separator' })); continue; }
       if (it.heading) { el.append(h('div', { class: 'menu-heading' }, it.heading)); continue; }
       const b = h('button', {

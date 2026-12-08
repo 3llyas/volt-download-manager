@@ -578,6 +578,11 @@ input[type="range"] { accent-color: var(--accent); width: 160px; }
 .batch-list { max-height: 280px; overflow: auto; border: 1px solid var(--line); background: var(--panel); }
 .batch-list label { display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 6px; border-bottom: 1px solid var(--line-soft); }
 .batch-list .u { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* torrent dialog: the torrent's files, each with its size */
+.tor-files { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+.tor-list { max-height: 200px; }
+.tor-list .u { flex: 1; }
+.tor-list .sz { flex: none; color: var(--text-3); font-variant-numeric: tabular-nums; }
 
 .kv { display: grid; grid-template-columns: 110px 1fr; gap: 4px 12px; margin: 0; }
 .kv dt { color: var(--text-2); }

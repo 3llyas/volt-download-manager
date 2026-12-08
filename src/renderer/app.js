@@ -32,6 +32,26 @@
 
   const safe = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message, { kind: 'error' }); } };
 
+  // Swap an expired link for a fresh one (both windows). A download that failed on the old link
+  // starts again straight away.
+  function refreshDialog(i) {
+    const input = h('input', { class: 'input mono', placeholder: 'Paste the new link', autofocus: true, spellcheck: 'false' });
+    const go = async () => {
+      try {
+        await api.refreshAddress(i.id, input.value.trim());
+        m.close();
+        if (i.status === 'error') await api.start([i.id]);
+        toast('Address updated — progress kept', { kind: 'success' });
+      } catch (e) { toast(e.message, { kind: 'error' }); }
+    };
+    const m = modal({
+      title: 'Refresh download address', icon: 'i-redo', width: 540,
+      body: [h('p', null, 'If the link has expired, open the download page again in your browser, copy the fresh link and paste it here. Volt keeps what it has already downloaded.'),
+        field('Current address', h('div', { class: 'code', style: { overflowWrap: 'anywhere' } }, i.url)), field('New address', input)],
+      footer: [h('span', { class: 'sp' }), btn('Cancel', { onclick: () => m.close() }), btn('Update address', { kind: 'primary', onclick: go })],
+    });
+  }
+
   if (view === 'progress') return ProgressView(params.get('id'));
   return MainView();
 
@@ -408,6 +428,7 @@
         if (m) { e.preventDefault(); openMenuBar(m, menuButtons[m]); return; }
       }
       if (mod && e.key.toLowerCase() === 'n') { e.preventDefault(); addUrlDialog(); }
+      else if (mod && e.key.toLowerCase() === 'o' && canTorrent) { e.preventDefault(); openTorrentFile(); }
       else if (mod && e.key.toLowerCase() === 'f') { e.preventDefault(); searchInput.focus(); searchInput.select(); }
       else if (mod && e.key.toLowerCase() === 'b') { e.preventDefault(); batchDialog(); }
       else if (mod && e.key === ',') { e.preventDefault(); optionsDialog(); }
@@ -434,15 +455,23 @@
     });
 
     function extractLinks(text) { return [...new Set((String(text).match(/https?:\/\/[^\s"'<>]+/gi) || []).map((u) => u.replace(/[),.;]+$/, '')))]; }
+    function extractMagnets(text) { return [...new Set(String(text).match(/magnet:\?[^\s"'<>]+/gi) || [])]; }
     function handleLinks(text) {
+      const magnets = extractMagnets(text);
+      if (magnets.length) return torrentDialog({ magnet: magnets[0] });
       const links = extractLinks(text);
-      if (links.length === 1) (isVideoPage(links[0]) ? videoDialog({ url: links[0] }) : fileInfoDialog({ url: links[0] }));
+      if (links.length === 1) openLink(links[0]);
       else if (links.length > 1) batchDialog(links);
+    }
+    /** One web address: a video page, a .torrent, or a file. */
+    function openLink(url, extra = {}) {
+      if (isVideoPage(url)) videoDialog({ url });
+      else if (canTorrent && isTorrentUrl(url)) torrentDialog({ url });
+      else fileInfoDialog({ url, ...extra });
     }
     async function pasteLinks() {
       const text = await api.clipboard();
-      const links = extractLinks(text);
-      if (!links.length) return addUrlDialog();
+      if (!extractLinks(text).length && !extractMagnets(text).length) return addUrlDialog();
       handleLinks(text);
     }
 
@@ -490,7 +519,7 @@
         canStart ? { label: 'Resume download', icon: 'i-play', action: () => act('start') } : null,
         canStop ? { label: 'Stop download', icon: 'i-pause', action: () => act('pause') } : null,
         one && one.status === 'completed' ? { label: 'Redownload', icon: 'i-redo', action: safe(() => api.redownload(one.id)) } : null,
-        one && one.status !== 'completed' && one.kind !== 'video' ? { label: 'Refresh download address…', icon: 'i-redo', action: () => refreshDialog(one.id) } : null,
+        one && one.status !== 'completed' && !one.kind?.match(/^(video|torrent)$/) ? { label: 'Refresh download address…', icon: 'i-redo', action: () => refreshDialog(one) } : null,
         sel.some((i) => i.status !== 'completed') ? (sel.every((i) => i.queued)
           ? { label: 'Remove from queue', icon: 'i-q-stop', action: () => api.setQueued(sel.map((i) => i.id), false) }
           : { label: 'Add to queue', icon: 'i-q-start', action: () => api.setQueued(sel.map((i) => i.id), true) }) : null,
@@ -507,6 +536,7 @@
         { label: 'Add URL…', icon: 'i-add', kbd: MOD + 'N', action: () => addUrlDialog() },
         { label: 'Add batch from clipboard…', icon: 'i-list', kbd: MOD + 'B', action: () => batchDialog() },
         { label: 'Download video from a page…', icon: 't-video', action: () => addUrlDialog('', { video: true }) },
+        canTorrent ? { label: 'Open torrent file…', icon: 'i-open', kbd: MOD + 'O', action: () => openTorrentFile() } : null,
         'sep',
         { label: 'Select all', kbd: MOD + 'A', action: () => { state.sel = new Set(order); refreshSelection(); } },
         { label: 'Delete completed', icon: 'i-trash-check', disabled: !all().some((i) => i.status === 'completed'), action: deleteCompleted },
@@ -521,6 +551,7 @@
           { label: 'Add new download…', icon: 'i-add', kbd: MOD + 'N', action: () => addUrlDialog() },
           { label: 'Add batch download from clipboard…', icon: 'i-list', kbd: MOD + 'B', action: () => batchDialog() },
           { label: 'Download video from a page…', icon: 't-video', action: () => addUrlDialog('', { video: true }) },
+          canTorrent ? { label: 'Open torrent file…', icon: 'i-open', kbd: MOD + 'O', action: () => openTorrentFile() } : null,
           'sep',
           { label: 'Exit', action: () => api.win('quit') },
         ],
@@ -578,10 +609,11 @@
       const adv = h('div', { hidden: true, style: { display: 'flex', flexDirection: 'column', gap: '12px' } }, field('Referrer page', refInput));
       const submit = (asVideo = video) => {
         const url = input.value.trim();
-        if (!/^https?:\/\/\S+/i.test(url)) { input.classList.add('invalid'); err.hidden = false; err.replaceChildren(icon('i-alert'), 'Enter an address that starts with http:// or https://'); input.focus(); return; }
+        if (canTorrent && !video && isMagnet(url)) { m.close(); torrentDialog({ magnet: url }); return; }
+        if (!/^https?:\/\/\S+/i.test(url)) { input.classList.add('invalid'); err.hidden = false; err.replaceChildren(icon('i-alert'), canTorrent && !video ? 'Enter an address that starts with http:// or https://, or a magnet: link' : 'Enter an address that starts with http:// or https://'); input.focus(); return; }
         m.close();
-        if (asVideo === true || isVideoPage(url)) videoDialog({ url });
-        else fileInfoDialog({ url, referrer: refInput.value.trim() });
+        if (asVideo === true) videoDialog({ url });
+        else openLink(url, { referrer: refInput.value.trim() });
       };
       input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
       input.addEventListener('input', () => { input.classList.remove('invalid'); err.hidden = true; });
@@ -589,15 +621,16 @@
         title: video ? 'Download Video' : 'Add URL', icon: video ? 't-video' : 'i-add', width: 540,
         body: [field(video ? 'Page with the video' : 'Address', input, video
           ? 'A YouTube, Vimeo, TikTok or other video page. Volt lists the qualities it offers.'
-          : 'Tip: you can paste a link anywhere in the main window, or drop it on the list. Links to YouTube and other video sites open the video downloader.'), err, video ? '' : adv],
+          : 'Tip: you can paste a link anywhere in the main window, or drop it on the list. Links to YouTube and other video sites open the video downloader' + (canTorrent ? ', and magnet links the torrent downloader.' : '.')), err, video ? '' : adv],
         footer: [
           video ? '' : btn('Advanced', { kind: 'ghost sm', icon: 'i-chev-down', onclick: (e) => { showAdv = !showAdv; adv.hidden = !showAdv; } }),
+          video || !canTorrent ? '' : btn('Open .torrent…', { kind: 'ghost sm', icon: 'i-open', title: 'Pick a .torrent file on this PC', onclick: () => { m.close(); openTorrentFile(); } }),
           h('span', { class: 'sp' }), btn('Cancel', { onclick: () => m.close() }),
           video ? '' : btn('Get video', { icon: 't-video', title: 'Read the page with yt-dlp and pick a video quality', onclick: () => submit(true) }),
           btn('Continue', { kind: 'primary', onclick: () => submit() }),
         ],
       });
-      if (!prefill) api.clipboard().then((t) => { t = (t || '').trim(); if (!input.value && /^https?:\/\/\S+$/i.test(t)) { input.value = t; input.select(); } });
+      if (!prefill) api.clipboard().then((t) => { t = (t || '').trim(); if (!input.value && (/^https?:\/\/\S+$/i.test(t) || (canTorrent && !video && isMagnet(t)))) { input.value = t; input.select(); } });
     }
 
     // ---------------------------------------------------------------- Download File Info
@@ -781,6 +814,130 @@
         startBtn.onclick = () => go(false);
         laterBtn.onclick = () => go(true);
         for (const el of [pathIn, desc]) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(false); });
+        setTimeout(() => startBtn.focus(), 20);
+      }
+    }
+
+    // ---------------------------------------------------------------- torrents (magnet links and .torrent files)
+    const canTorrent = typeof api.torrentInfo === 'function'; // the Tauri build
+    const isMagnet = (s) => /^magnet:\?\S+$/i.test(String(s || '').trim());
+    function isTorrentUrl(u) { try { return /\.torrent$/i.test(new URL(u).pathname); } catch { return false; } }
+
+    async function openTorrentFile() {
+      if (!canTorrent) return;
+      const path = await api.chooseTorrentFile().catch((e) => { toast(e.message, { kind: 'error' }); return null; });
+      if (path) torrentDialog({ path });
+    }
+
+    /** src: { magnet } | { url } (a .torrent on the web) | { path } (a .torrent on this PC). */
+    function torrentDialog(src) {
+      if (!canTorrent) { toast('This build of Volt can’t download torrents.', { kind: 'error' }); return; }
+      src = { magnet: src.magnet || null, url: src.url || null, path: src.path || null };
+      const body = h('div', { class: 'fi' });
+      const startBtn = btn('Start Download', { kind: 'primary', icon: 'i-down', disabled: true });
+      const laterBtn = btn('Download Later', { disabled: true });
+      const m = modal({
+        title: 'Download Torrent', icon: 'i-down', width: 640, body,
+        footer: [laterBtn, h('span', { class: 'sp' }), btn('Cancel', { onclick: () => m.close() }), startBtn],
+      });
+      const what = src.magnet || src.url || src.path;
+      function load() {
+        body.replaceChildren(
+          h('div', { class: 'loading-line' }, h('span', { class: 'spinner' }), src.magnet ? 'Finding people who share this torrent… This can take up to a minute.' : 'Reading the torrent…'),
+          h('div', { class: 'code', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, title: what }, what));
+        api.torrentInfo(src).then(build, (e) => {
+          body.replaceChildren(
+            h('div', { class: 'err-note' }, icon('i-alert'), h('span', null, e.message)),
+            h('div', { class: 'code', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, title: what }, what),
+            h('div', { style: { display: 'flex', justifyContent: 'flex-end' } }, btn('Try again', { icon: 'i-redo', onclick: load })));
+        });
+      }
+      load();
+
+      function build(info) {
+        const files = info.files || [];
+        const picked = new Set(files.map((f) => f.index));
+        let catId = info.category;
+        const tile = h('span', { class: 'fi-tile' }, typeTile(catId, 'lg'));
+        const sizeEl = h('div', { class: 'fi-size' });
+        const countEl = h('dd');
+        const dirIn = h('input', { class: 'input mono', value: info.dir, spellcheck: 'false' });
+        const desc = h('input', { class: 'input', placeholder: 'Optional note shown in the list' });
+        const diskLine = h('div', { class: 'fi-disk-line' }, h('span', { class: 'fi-disk-label' }, 'Checking free space…'));
+        const diskWarn = h('div', { class: 'err-note', hidden: true });
+        const chosenSize = () => files.filter((f) => picked.has(f.index)).reduce((t, f) => t + f.size, 0);
+        let diskSeq = 0;
+        async function refreshDisk() {
+          const seq = ++diskSeq;
+          const d = await api.diskInfo(dirIn.value.trim() || info.dir).catch(() => null);
+          if (seq !== diskSeq) return;
+          const size = chosenSize();
+          if (!d || !(d.total > 0)) { diskLine.firstChild.textContent = 'Free space unknown'; diskWarn.hidden = true; return; }
+          const drive = /^[a-z]:\\?$/i.test(d.root) ? 'Drive ' + d.root.slice(0, 2) : d.root.replace(/[\\/]+$/, '') || 'Disk';
+          diskLine.firstChild.textContent = `${drive}  ${Fmt.size(d.free)} free of ${Fmt.size(d.total)}`;
+          diskWarn.hidden = size <= d.free;
+          if (size > d.free) diskWarn.replaceChildren(icon('i-alert'), h('span', null, `Not enough space: the chosen files need ${Fmt.size(size)}. Pick another folder or fewer files.`));
+        }
+        function sync() {
+          const n = picked.size;
+          sizeEl.textContent = Fmt.size(chosenSize());
+          countEl.textContent = files.length > 1 ? `${n} of ${files.length} chosen` : '1';
+          startBtn.disabled = laterBtn.disabled = !n;
+          if (allChk) allChk.querySelector('input').checked = n === files.length;
+          refreshDisk();
+        }
+        let allChk = null;
+        let list = '';
+        if (files.length > 1) {
+          const boxes = [];
+          allChk = checkbox(true, (v) => { for (const f of files) v ? picked.add(f.index) : picked.delete(f.index); for (const b of boxes) b.checked = v; sync(); }, 'All files');
+          list = h('div', { class: 'tor-files' }, allChk, h('div', { class: 'batch-list tor-list' }, ...files.map((f) => {
+            const c = checkbox(true, (v) => { v ? picked.add(f.index) : picked.delete(f.index); sync(); }, '');
+            boxes.push(c.querySelector('input'));
+            return h('label', { title: f.name }, c, typeTile(guessCat(f.name)), h('span', { class: 'u' }, f.name), h('span', { class: 'sz' }, Fmt.size(f.size)));
+          })));
+        }
+        const browse = btn('Browse…', { icon: 'i-folder', onclick: async () => {
+          const p = await api.chooseFolder(dirIn.value.trim() || info.dir);
+          if (p) { dirIn.value = p; refreshDisk(); }
+        } });
+        dirIn.addEventListener('input', () => { dirIn.classList.remove('invalid'); refreshDisk(); });
+        const row = (label, ...control) => [h('span', { class: 'fi-label' }, label), h('div', { class: 'fi-ctl' }, ...control)];
+        body.replaceChildren(
+          info.private ? h('div', { class: 'hint-note' }, icon('i-info'), h('span', null, 'A private torrent: Volt only uses its trackers to find peers.')) : '',
+          h('div', { class: 'fi-grid' },
+            h('div', { class: 'fi-form' },
+              ...row('Source', h('input', { class: 'input mono', value: what, readOnly: true, title: what, spellcheck: 'false' })),
+              ...row('Save in', h('div', { class: 'input-row' }, dirIn, browse)),
+              ...row('Description', desc)),
+            h('div', { class: 'fi-side' },
+              h('div', { class: 'fi-head' }, tile, sizeEl),
+              h('div', { class: 'fi-name', title: info.name }, info.name),
+              h('dl', { class: 'fi-kv' },
+                h('div', { class: 'fi-kv-row' }, h('dt', null, 'Type'), h('dd', null, 'Torrent · ' + Fmt.catName(catId))),
+                h('div', { class: 'fi-kv-row' }, h('dt', null, 'Files'), countEl),
+                h('div', { class: 'fi-kv-row' }, h('dt', null, 'Info hash'), h('dd', { class: 'mono', title: info.infoHash }, info.infoHash.slice(0, 12) + '…'))))),
+          list,
+          h('div', { class: 'fi-disk' }, diskLine),
+          diskWarn,
+        );
+        sync();
+
+        const go = async (queueIt) => {
+          const dir = dirIn.value.trim();
+          if (!dir) { dirIn.classList.add('invalid'); dirIn.focus(); return; }
+          startBtn.disabled = laterBtn.disabled = true;
+          try {
+            await api.addTorrent({
+              token: info.token, dir, description: desc.value.trim(), start: !queueIt, queue: queueIt,
+              files: picked.size === files.length ? null : [...picked],
+            });
+            m.close();
+            if (queueIt) toast('Added to the main queue', { kind: 'success', action: queue.running ? null : { label: 'Start queue', run: () => api.startQueue() } });
+          } catch (e) { toast(e.message, { kind: 'error' }); startBtn.disabled = laterBtn.disabled = !picked.size; }
+        };
+        startBtn.onclick = () => go(false);
+        laterBtn.onclick = () => go(true);
         setTimeout(() => startBtn.focus(), 20);
       }
     }
@@ -1190,22 +1347,9 @@
       setTimeout(() => { const dot = i.filename.lastIndexOf('.'); input.setSelectionRange(0, dot > 0 ? dot : i.filename.length); }, 40);
     }
 
-    function refreshDialog(id) {
-      const i = items.get(id);
-      const input = h('input', { class: 'input mono', placeholder: 'Paste the new link', autofocus: true, spellcheck: 'false' });
-      const go = async () => {
-        try { await api.refreshAddress(id, input.value.trim()); m.close(); toast('Address updated — progress kept', { kind: 'success' }); } catch (e) { toast(e.message, { kind: 'error' }); }
-      };
-      const m = modal({
-        title: 'Refresh download address', icon: 'i-redo', width: 540,
-        body: [h('p', null, 'If the link has expired, open the download page again in your browser, copy the fresh link and paste it here. Volt keeps what it has already downloaded.'),
-          field('Current address', h('div', { class: 'code', style: { overflowWrap: 'anywhere' } }, i.url)), field('New address', input)],
-        footer: [h('span', { class: 'sp' }), btn('Cancel', { onclick: () => m.close() }), btn('Update address', { kind: 'primary', onclick: go })],
-      });
-    }
-
     function propertiesDialog(id) {
       const i = items.get(id);
+      const plain = i.kind !== 'video' && i.kind !== 'torrent'; // a file over HTTP
       const desc = h('input', { class: 'input', value: i.description || '' });
       const conns = h('input', { class: 'input num', type: 'number', min: 1, max: 32, value: i.maxConnections || settings.maxConnections });
       const limit = h('input', { class: 'input num', type: 'number', min: 0, value: i.speedLimit || 0 });
@@ -1222,19 +1366,23 @@
             i.finalUrl && i.finalUrl !== i.url ? [h('dt', null, 'Redirected to'), h('dd', { class: 'code' }, i.finalUrl)] : '',
             i.referrer ? [h('dt', null, 'Referrer'), h('dd', null, i.referrer)] : '',
             i.kind === 'video' ? [h('dt', null, 'Quality'), h('dd', null, i.formatLabel || '—')]
+              : i.kind === 'torrent' ? [
+                h('dt', null, 'Files'), h('dd', null, `${(i.files || []).filter((f) => f.selected).length} of ${(i.files || []).length}`),
+                h('dt', null, 'Info hash'), h('dd', { class: 'code' }, i.infoHash || '—'),
+                h('dt', null, 'Uploaded'), h('dd', null, Fmt.size(i.uploaded || 0))]
               : [h('dt', null, 'Resume'), h('dd', null, i.resumable === true ? 'Supported' : i.resumable === false ? 'Not supported' : 'Unknown')],
             h('dt', null, 'Added'), h('dd', null, Fmt.date(i.added)),
             h('dt', null, 'Last try'), h('dd', null, Fmt.date(i.lastTry) || '—'),
             i.completedAt ? [h('dt', null, 'Finished'), h('dd', null, Fmt.date(i.completedAt))] : ''),
           field('Description', desc),
           h('div', { class: 'grid2' },
-            i.kind === 'video' ? h('span') : field('Connections', h('div', { class: 'input-row' }, conns, h('span', { class: 'unit' }, 'for this file'))),
+            plain ? field('Connections', h('div', { class: 'input-row' }, conns, h('span', { class: 'unit' }, 'for this file'))) : h('span'),
             field('Speed limit', h('div', { class: 'input-row' }, limit, h('span', { class: 'unit' }, 'KB/s (0 = none)')))),
         ],
         footer: [
-          i.status !== 'completed' && i.kind !== 'video' ? btn('Refresh address…', { icon: 'i-redo', onclick: () => { m.close(); refreshDialog(id); } }) : '',
+          i.status !== 'completed' && plain ? btn('Refresh address…', { icon: 'i-redo', onclick: () => { m.close(); refreshDialog(i); } }) : '',
           h('span', { class: 'sp' }), btn('Cancel', { onclick: () => m.close() }),
-          btn('Save', { kind: 'primary', onclick: async () => { await safe(api.update)(id, { description: desc.value, ...(i.kind === 'video' ? {} : { maxConnections: +conns.value }), speedLimit: +limit.value }); m.close(); } }),
+          btn('Save', { kind: 'primary', onclick: async () => { await safe(api.update)(id, { description: desc.value, ...(plain ? { maxConnections: +conns.value } : {}), speedLimit: +limit.value }); m.close(); } }),
         ],
       });
     }
@@ -1426,7 +1574,7 @@
     }
 
     function shortcutsDialog() {
-      const rowsK = [['Add URL', MOD + 'N'], ['Paste link(s) from clipboard', MOD + 'V'], ['Batch download from clipboard', MOD + 'B'], ['Search', MOD + 'F'], ['Options', MOD + ','],
+      const rowsK = [['Add URL', MOD + 'N'], ...(canTorrent ? [['Open torrent file', MOD + 'O']] : []),['Paste link(s) from clipboard', MOD + 'V'], ['Batch download from clipboard', MOD + 'B'], ['Search', MOD + 'F'], ['Options', MOD + ','],
         ['Open / show progress', 'Enter'], ['Pause or resume selection', 'Space'], ['Rename', 'F2'], ['Properties', 'Alt+Enter'], ['Delete', 'Del'], ['Select all', MOD + 'A']];
       const m = modal({ title: 'Keyboard shortcuts', width: 420, body: h('dl', { class: 'kv', style: { gridTemplateColumns: '1fr auto' } }, ...rowsK.flatMap(([a, b]) => [h('dt', { style: { color: 'var(--text)' } }, a), h('dd', null, h('span', { class: 'code' }, b))])), footer: [h('span', { class: 'sp' }), btn('Close', { kind: 'primary', onclick: () => m.close() })] });
     }
@@ -1506,7 +1654,9 @@
     api.on('removed', (ids) => { for (const id of ids) { items.delete(id); state.sel.delete(id); } renderSidebar(); renderList(); });
     api.on('queue', (q) => { queue = q; renderSidebar(); renderToolbar(); renderStatus(); });
     api.on('settings', () => { renderToolbar(); renderStatus(); });
-    api.on('prompt-add', (o) => { if (o.url) fileInfoDialog(o); else addUrlDialog(); });
+    api.on('prompt-add', (o) => { if (o.url && canTorrent && isMagnet(o.url)) torrentDialog({ magnet: o.url }); else if (o.url) fileInfoDialog(o); else addUrlDialog(); });
+    api.on('prompt-torrent', (o) => torrentDialog(o));
+    api.onFileDrop?.((paths) => { const t = paths.find((p) => /\.torrent$/i.test(p)); if (t && !UI.anyModal()) torrentDialog({ path: t }); });
     api.on('prompt-batch', (urls) => batchDialog(urls));
     api.on('prompt-video', (o) => videoDialog(o));
     let sbTimer = null;
@@ -1592,8 +1742,9 @@
       const n = (item.connections || []).length;
       statusEl.className = 'pw-status' + (st === 'paused' || st === 'queued' ? ' paused' : st === 'error' ? ' error' : '');
       const vid = item.kind === 'video';
+      const tor = item.kind === 'torrent';
       statusEl.textContent = st === 'error' ? 'Error: ' + (item.error || 'download failed')
-        : vid && (st === 'downloading' || st === 'connecting' || st === 'finishing') ? (item.note || Fmt.STATUS[st])
+        : (vid || tor) && (st === 'downloading' || st === 'connecting' || st === 'finishing') ? (item.note || Fmt.STATUS[st])
         : st === 'downloading' ? `Receiving data… (${n} connection${n === 1 ? '' : 's'})`
           : st === 'connecting' ? 'Connecting…' : st === 'paused' ? 'Stopped' : Fmt.STATUS[st];
       kv.replaceChildren(
@@ -1602,6 +1753,8 @@
         h('dt', null, 'Transfer rate'), h('dd', null, isRunning() && item.speed > 0 ? Fmt.speed(item.speed) : '—'),
         h('dt', null, 'Time left'), h('dd', null, isRunning() && item.eta > 0 ? Fmt.duration(item.eta) : '—'),
         ...(vid ? [h('dt', null, 'Quality'), h('dd', { title: item.formatLabel || '' }, item.formatLabel || '—')]
+          : tor ? [h('dt', null, 'Peers'), h('dd', null, isRunning() ? `${item.peers || 0} connected · ${item.seeds || 0} seeding` : '—'),
+            h('dt', null, 'Uploading'), h('dd', null, isRunning() && item.upSpeed > 0 ? Fmt.speed(item.upSpeed) : '—')]
           : [h('dt', null, 'Resume capability'), h('dd', { class: item.resumable === true ? 'ok' : item.resumable === false ? 'warn' : '' }, item.resumable === true ? 'Yes' : item.resumable === false ? 'No' : 'Checking…')]));
       pbar.className = 'pbar' + (st === 'paused' || st === 'queued' ? ' paused' : st === 'error' ? ' error' : '');
       pbar.firstChild.style.width = (pct ?? 0) + '%';
@@ -1618,6 +1771,8 @@
       buttons.replaceChildren(
         btn(details ? 'Hide details' : 'Show details', { icon: details ? 'i-chev-down' : 'i-chev', onclick: () => { details = !details; store.set('pw-details', details); detailsEl.hidden = !details; renderButtons(); fit(); } }),
         h('span', { class: 'sp' }),
+        // an expired link fails the same way every time: offer a new one first
+        st === 'error' && item.kind !== 'video' && item.kind !== 'torrent' ? btn('Refresh address…', { onclick: () => refreshDialog(item) }) : '',
         st === 'error' ? btn('Retry', { kind: 'primary', icon: 'i-redo', onclick: () => safe(api.start)([id]) })
           : isRunning() ? btn('Pause', { icon: 'i-pause', onclick: () => safe(api.pause)([id]) })
             : btn('Resume', { kind: 'primary', icon: 'i-play', onclick: () => safe(api.start)([id]) }),
@@ -1628,11 +1783,14 @@
     function renderSegBar() {
       const segs = item.segments || [];
       const total = item.size > 0 ? item.size : 0;
-      const live = new Set(item.connections || []);
+      const tor = item.kind === 'torrent';
+      // a torrent fetches all its files at once, from whichever peers have the pieces
+      const live = new Set(tor && item.status === 'downloading' ? segs.map((_, k) => k) : item.connections || []);
       segBar.className = 'seg-bar' + (item.status === 'paused' || item.status === 'queued' ? ' paused' : '') + (item.status === 'error' ? ' error' : '');
-      cap.replaceChildren(item.kind === 'video'
-        ? h('span', null, 'Download progress by stream')
-        : h('span', null, 'Start positions and download progress by connections'), h('span', null, item.kind === 'video' ? `${segs.length} stream${segs.length === 1 ? '' : 's'}` : `${segs.length} segment${segs.length === 1 ? '' : 's'}`));
+      const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+      cap.replaceChildren(item.kind === 'video' ? h('span', null, 'Download progress by stream')
+        : tor ? h('span', null, 'Download progress by file')
+        : h('span', null, 'Start positions and download progress by connections'), h('span', null, plural(segs.length, item.kind === 'video' ? 'stream' : tor ? 'file' : 'segment')));
       if (!total || !segs.length) segBar.replaceChildren(h('div', { class: 'sg', style: { left: 0, width: '100%' } }, h('i', { style: { width: '0%' } })));
       else {
         while (segBar.children.length > segs.length) segBar.lastChild.remove();
@@ -1656,14 +1814,14 @@
           h('td', null, h('span', { class: 'sw', style: { background: done ? 'var(--ok)' : segColor(k) } }), String(k + 1)),
           h('td', { class: 'num' }, Fmt.size(got)),
           h('td', { class: 'num' }, len >= 0 ? Fmt.size(len) : '?'),
-          h('td', null, [s.label, done ? 'Finished' : live.has(k) ? (item.status === 'connecting' ? 'Connecting…' : 'Receiving data…') : isRunning() ? 'Waiting' : ''].filter(Boolean).join(' · ')));
+          h('td', { title: s.label || '' }, [s.label, done ? 'Finished' : live.has(k) ? (item.status === 'connecting' ? 'Connecting…' : 'Receiving data…') : isRunning() ? 'Waiting' : ''].filter(Boolean).join(' · ')));
       }));
     }
 
     function renderDetails() {
       detailsEl.hidden = !details;
       detailsEl.replaceChildren(cap, segBar, h('div', { class: 'conns-wrap' }, h('table', { class: 'conns' },
-        h('thead', null, h('tr', null, h('th', { style: { width: '48px' } }, 'N.'), h('th', { class: 'num' }, 'Downloaded'), h('th', { class: 'num' }, item.kind === 'video' ? 'Size' : 'Segment size'), h('th', null, 'Info'))),
+        h('thead', null, h('tr', null, h('th', { style: { width: '48px' } }, 'N.'), h('th', { class: 'num' }, 'Downloaded'), h('th', { class: 'num' }, item.kind === 'video' || item.kind === 'torrent' ? 'Size' : 'Segment size'), h('th', null, item.kind === 'torrent' ? 'File' : 'Info'))),
         connBody)));
     }
 
@@ -1705,8 +1863,10 @@
       const next = list.find((i) => i.id === id);
       if (!next) return;
       const finished = next.status === 'completed' && item.status !== 'completed';
+      const newAddress = next.url !== item.url; // Refresh address: the header shows the link
       item = next;
       render();
+      if (newAddress && item.status !== 'completed') renderPage();
       if (finished && openWhenDone) api.openFile(id);
     });
     api.on('removed', (ids) => { if (ids.includes(id)) api.win('close'); });

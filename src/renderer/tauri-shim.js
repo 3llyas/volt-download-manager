@@ -19,7 +19,7 @@
   // `Volt.exe <url>`). The renderer subscribes some time after start-up, so the shim listens at
   // once, holds what arrives until then, and tells Volt when it listens; Volt holds what comes
   // before that.
-  const PROMPTS = ['prompt-add', 'prompt-batch', 'prompt-video'];
+  const PROMPTS = ['prompt-add', 'prompt-batch', 'prompt-video', 'prompt-torrent'];
   const promptHandlers = {};
   const promptWaiting = {};
   if (view === 'main') {
@@ -66,6 +66,11 @@
     videoInfo: (url, cookieToken) => call('video_info', { url: String(url || ''), cookieToken: cookieToken || null }),
     addVideo: (opts) => call('video_add', { opts }),
     addVideoPlaylist: (opts) => call('video_add_playlist', { opts }),
+    torrentInfo: (opts) => call('torrent_info', { opts }),
+    addTorrent: (opts) => call('torrent_add', { opts }),
+    chooseTorrentFile: () => call('choose_torrent_file'),
+    // files dropped on the window from Explorer (Tauri handles file drops, not the page)
+    onFileDrop: (cb) => { current.onDragDropEvent((e) => { if (e.payload?.type === 'drop') cb(e.payload.paths || []); }).catch(() => {}); },
     showProgress: (id) => call('show_progress', { id }),
     showMain: () => call('show_main'),
     clipboard: () => call('clipboard'),

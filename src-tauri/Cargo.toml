@@ -47,6 +47,8 @@ rsa = { version = "0.9", default-features = false, features = ["std"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 base64 = "0.22"
 tauri-plugin-updater = "2"
+# BitTorrent: magnet links and .torrent files
+librqbit = { version = "9.1", default-features = false, features = ["default-tls"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Power", "Win32_System_Threading"] }

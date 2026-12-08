@@ -8,6 +8,8 @@ use super::download::{DlEvent, Download, Record};
 use super::limiter::RateLimiter;
 use super::util::{category_for, category_name, filename_from_url, now_ms, sanitize_filename, uid};
 use super::{Emitter, RetryPolicy, Shared};
+use crate::torrent::download::{TorrentDownload, TorrentRecord};
+use crate::torrent::{self, TorrentFile};
 use crate::video::cookies::{write_cookie_file, Cookie};
 use crate::video::download::{PlaylistInfo, Stream, VideoDownload, VideoRecord};
 use crate::video::tools::Tools;
@@ -112,11 +114,30 @@ impl Common for VideoRecord {
     }
 }
 
-/// A download the manager runs: a file (segmented HTTP) or a video page (yt-dlp).
+impl Common for TorrentRecord {
+    fn queued(&mut self) -> &mut bool {
+        &mut self.queued
+    }
+    fn status(&mut self) -> &mut String {
+        &mut self.status
+    }
+    fn error(&mut self) -> &mut Option<String> {
+        &mut self.error
+    }
+    fn place(&self) -> (&str, &str) {
+        (&self.dir, &self.filename)
+    }
+    fn running(&self) -> bool {
+        self.active()
+    }
+}
+
+/// A download the manager runs: a file (segmented HTTP), a video page (yt-dlp) or a torrent.
 #[derive(Clone)]
 pub enum Job {
     File(Arc<Download>),
     Video(Arc<VideoDownload>),
+    Torrent(Arc<TorrentDownload>),
 }
 
 impl Job {
@@ -124,12 +145,14 @@ impl Job {
         match self {
             Job::File(d) => &d.id,
             Job::Video(v) => &v.id,
+            Job::Torrent(t) => &t.id,
         }
     }
     pub fn snapshot(&self) -> Value {
         match self {
             Job::File(d) => d.snapshot(),
             Job::Video(v) => v.snapshot(),
+            Job::Torrent(t) => t.snapshot(),
         }
     }
     /// What volt-store.json keeps.
@@ -137,18 +160,21 @@ impl Job {
         match self {
             Job::File(d) => serde_json::to_value(d.record()).unwrap_or(Value::Null),
             Job::Video(v) => serde_json::to_value(v.record()).unwrap_or(Value::Null),
+            Job::Torrent(t) => serde_json::to_value(t.record()).unwrap_or(Value::Null),
         }
     }
     fn with<R>(&self, f: impl FnOnce(&mut dyn Common) -> R) -> R {
         match self {
             Job::File(d) => d.with_record(|r| f(r)),
             Job::Video(v) => v.with_record(|r| f(r)),
+            Job::Torrent(t) => t.with_record(|r| f(r)),
         }
     }
     pub fn status(&self) -> String {
         match self {
             Job::File(d) => d.status(),
             Job::Video(v) => v.status(),
+            Job::Torrent(t) => t.status(),
         }
     }
     /// Running (for a video, also while it is finishing the file).
@@ -156,42 +182,49 @@ impl Job {
         match self {
             Job::File(d) => d.active(),
             Job::Video(v) => v.active(),
+            Job::Torrent(t) => t.active(),
         }
     }
     pub fn start(&self) {
         match self {
             Job::File(d) => d.start(),
             Job::Video(v) => v.start(),
+            Job::Torrent(t) => t.start(),
         }
     }
     pub fn pause(&self) {
         match self {
             Job::File(d) => d.pause(),
             Job::Video(v) => v.pause(),
+            Job::Torrent(t) => t.pause(),
         }
     }
     fn changed(&self, persist: bool) {
         match self {
             Job::File(d) => d.changed(persist),
             Job::Video(v) => v.changed(persist),
+            Job::Torrent(t) => t.changed(persist),
         }
     }
     fn activity(&self) -> Option<(f64, i64, i64)> {
         match self {
             Job::File(d) => d.activity(),
             Job::Video(v) => v.activity(),
+            Job::Torrent(t) => t.activity(),
         }
     }
     async fn wait_until_stopped(&self, max: Duration) {
         match self {
             Job::File(d) => d.wait_until_stopped(max).await,
             Job::Video(v) => v.wait_until_stopped(max).await,
+            Job::Torrent(t) => t.wait_until_stopped(max).await,
         }
     }
     async fn remove_files(&self, delete_file: bool) {
         match self {
             Job::File(d) => d.remove_files(delete_file).await,
             Job::Video(v) => v.remove_files(delete_file).await,
+            Job::Torrent(t) => t.remove_files(delete_file).await,
         }
     }
     fn place(&self) -> (String, String) {
@@ -232,6 +265,20 @@ pub struct InspectOptions {
     pub referrer: String,
     pub cookies: String,
     pub filename: Option<String>,
+}
+
+/// A torrent the torrent dialog read (`token`, from `torrent::info`), with the files to fetch.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TorrentAddOptions {
+    pub token: String,
+    pub dir: Option<String>,
+    /// The torrent's file indices to download; all when missing.
+    pub files: Option<Vec<usize>>,
+    pub category: Option<String>,
+    pub description: String,
+    pub start: Option<bool>,
+    pub queue: bool,
 }
 
 /// A video page in a quality the video dialog offered (`choice`, one of video_info's choices).
@@ -346,6 +393,7 @@ impl Manager {
             let item = match kind.as_str() {
                 "file" => serde_json::from_value::<Record>(v.clone()).ok().map(|r| Item::Job(Job::File(Download::new(r, shared.clone())))),
                 "video" => serde_json::from_value::<VideoRecord>(v.clone()).ok().map(|r| Item::Job(Job::Video(VideoDownload::new(r, shared.clone())))),
+                "torrent" => serde_json::from_value::<TorrentRecord>(v.clone()).ok().map(|r| Item::Job(Job::Torrent(TorrentDownload::new(r, shared.clone())))),
                 _ => None,
             };
             let item = item.unwrap_or_else(|| {
@@ -510,6 +558,19 @@ impl Manager {
         }
     }
 
+    /// A torrent download.
+    pub fn torrent(&self, id: &str) -> Option<Arc<TorrentDownload>> {
+        match self.job(id) {
+            Some(Job::Torrent(t)) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// The folder volt-store.json is in.
+    pub fn data_dir(&self) -> &Path {
+        &self.shared.data_dir
+    }
+
     fn require(&self, id: &str) -> Result<Job, String> {
         match self.items.lock().unwrap().get(id) {
             Some(Item::Job(j)) => Ok(j.clone()),
@@ -576,6 +637,7 @@ impl Manager {
         let on = s.get("speedLimitEnabled").and_then(Value::as_bool).unwrap_or(false);
         let kbps = s.get("speedLimit").and_then(Value::as_u64).unwrap_or(0);
         self.shared.limiter.set_rate(if on { kbps * 1024 } else { 0 });
+        torrent::apply_limits(&s);
     }
 
     /// The folder a category's downloads go to.
@@ -806,6 +868,73 @@ impl Manager {
         Ok(added)
     }
 
+    /// A torrent the torrent dialog read, with the files the user chose.
+    pub async fn add_torrent(&self, o: TorrentAddOptions) -> Result<Value, String> {
+        let p = torrent::take_pending(&o.token).ok_or("This torrent's details have expired. Open it again.")?;
+        let files: Vec<TorrentFile> = p
+            .files
+            .iter()
+            .map(|f| TorrentFile { selected: o.files.as_ref().map_or(true, |c| c.contains(&f.index)), done: 0, ..f.clone() })
+            .collect();
+        let chosen: Vec<TorrentFile> = files.iter().filter(|f| f.selected).cloned().collect();
+        if chosen.is_empty() {
+            return Err("Pick at least one file.".into());
+        }
+        if self.jobs().iter().any(|j| matches!(j, Job::Torrent(t) if t.record().info_hash == p.info_hash)) {
+            return Err("This torrent is already in the list.".into());
+        }
+        let category = o.category.filter(|c| !c.is_empty()).unwrap_or_else(|| torrent::largest_category(&chosen).into());
+        let dir = o.dir.filter(|d| !d.is_empty()).unwrap_or_else(|| self.folder_for(&category));
+        let multi = files.len() > 1;
+        let filename = self.torrent_place(&dir, &p.name, &files, multi)?;
+        let id = uid();
+        let file = torrent::torrent_file_path(&self.shared.data_dir, &id);
+        if let Some(parent) = file.parent() {
+            tokio::fs::create_dir_all(parent).await.map_err(|e| format!("Couldn't keep the torrent: {e}"))?;
+        }
+        tokio::fs::write(&file, &p.bytes).await.map_err(|e| format!("Couldn't keep the torrent: {e}"))?;
+        let rec = TorrentRecord {
+            kind: "torrent".into(),
+            id,
+            url: p.source.clone(),
+            info_hash: p.info_hash.clone(),
+            title: p.name.clone(),
+            filename,
+            dir,
+            category,
+            description: o.description,
+            size: chosen.iter().map(|f| f.size).sum(),
+            status: if o.queue { "queued".into() } else { "paused".into() },
+            added: now_ms(),
+            last_try: None,
+            completed_at: None,
+            error: None,
+            queued: o.queue,
+            speed_limit: 0,
+            elapsed: 0,
+            files,
+            multi,
+            uploaded: 0,
+            extra: Map::new(),
+        };
+        torrent::forget_pending(&o.token);
+        Ok(self.insert(Job::Torrent(TorrentDownload::new(rec, self.shared.clone())), o.start.unwrap_or(true), o.queue))
+    }
+
+    /// The name a torrent is saved under in `dir`: its own folder (made unique) when it has
+    /// several files, or its one file, which librqbit names itself, so it mustn't be there yet.
+    fn torrent_place(&self, dir: &str, name: &str, files: &[TorrentFile], multi: bool) -> Result<String, String> {
+        if multi {
+            return Ok(self.unique_name(dir, &sanitize_filename(name)));
+        }
+        let one = files.first().map(|f| f.name.clone()).unwrap_or_else(|| name.to_string());
+        let taken = self.jobs().iter().map(Job::place).any(|(d, f)| d == dir && f.eq_ignore_ascii_case(&one));
+        if taken || Path::new(dir).join(&one).exists() {
+            return Err(format!("“{one}” is already in {dir}. Pick another folder, or move that file first."));
+        }
+        Ok(one)
+    }
+
     /// Rewrite <playlist>.m3u8 with the videos of the playlist that have finished, in order.
     pub async fn write_playlist_file(&self, key: &str) -> std::io::Result<()> {
         let mut items: Vec<VideoRecord> = self
@@ -938,6 +1067,14 @@ impl Manager {
                     }
                 }
             }
+            Job::Torrent(t) => {
+                if let Some(desc) = desc {
+                    t.with_record(|r| r.description = desc);
+                }
+                if let Some(l) = limit {
+                    t.set_speed_limit(l);
+                }
+            }
         }
         job.changed(true);
         Ok(())
@@ -945,6 +1082,11 @@ impl Manager {
 
     pub async fn rename(&self, id: &str, new_name: &str) -> Result<(), String> {
         let job = self.require(id)?;
+        if let Job::Torrent(t) = &job {
+            if t.status() != "completed" {
+                return Err("A torrent keeps the names it came with until it has finished.".into());
+            }
+        }
         let new_name = sanitize_filename(new_name);
         let (dir, old) = job.place();
         if job.status() == "completed" {
@@ -958,6 +1100,14 @@ impl Manager {
                 Job::Video(v) => v.with_record(|r| {
                     r.filename = new_name.clone();
                     r.ext = super::util::ext_of(&new_name);
+                }),
+                Job::Torrent(t) => t.with_record(|r| {
+                    if !r.multi {
+                        if let Some(f) = r.files.first_mut() {
+                            f.name = new_name.clone();
+                        }
+                    }
+                    r.filename = new_name.clone();
                 }),
             }
         } else {
@@ -978,12 +1128,14 @@ impl Manager {
                     job.changed(true);
                     return Ok(());
                 }
+                Job::Torrent(_) => unreachable!("an unfinished torrent returned above"),
             }
         }
         let category = category_for(&new_name).to_string();
         match &job {
             Job::File(d) => d.with_record(|r| r.category = category),
             Job::Video(v) => v.with_record(|r| r.category = category),
+            Job::Torrent(_) => {} // a folder name says nothing about what is in it
         }
         job.changed(true);
         Ok(())
@@ -993,6 +1145,7 @@ impl Manager {
         match self.require(id)? {
             Job::File(d) => d.refresh_address(url).await,
             Job::Video(_) => Err("Videos don't need this: Volt asks the site for fresh links each time the download starts.".into()),
+            Job::Torrent(_) => Err("Torrents don't need this: they find their peers again each time they start.".into()),
         }
     }
 
@@ -1029,6 +1182,28 @@ impl Manager {
                     choice,
                     ..Default::default()
                 })
+            }
+            Job::Torrent(t) => {
+                let r = t.record();
+                let filename = self.torrent_place(&r.dir, &r.title, &r.files, r.multi)?;
+                let id = uid();
+                std::fs::copy(t.torrent_file(), torrent::torrent_file_path(&self.shared.data_dir, &id))
+                    .map_err(|e| format!("The copy of the .torrent Volt kept is missing ({e}). Add the torrent again."))?;
+                let rec = TorrentRecord {
+                    id,
+                    filename,
+                    files: r.files.iter().map(|f| TorrentFile { done: 0, ..f.clone() }).collect(),
+                    status: "paused".into(),
+                    added: now_ms(),
+                    last_try: None,
+                    completed_at: None,
+                    error: None,
+                    queued: false,
+                    elapsed: 0,
+                    uploaded: 0,
+                    ..r
+                };
+                Ok(self.insert(Job::Torrent(TorrentDownload::new(rec, self.shared.clone())), true, false))
             }
         }
     }
