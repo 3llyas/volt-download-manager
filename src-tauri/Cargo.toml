@@ -1,6 +1,6 @@
 [package]
 name = "volt"
-version = "0.4.0"
+version = "0.4.1"
 description = "Volt Download Manager"
 authors = ["3llyas"]
 edition = "2021"
